@@ -1,0 +1,7 @@
+{
+  "nome": "Tribo Mail (SnappyMail)",
+  "versao": "1.0.0",
+  "categoria": "Internet",
+  "descricao": "Cliente web corporativo estilo Outlook/Gmail para e-mails IMAP/SMTP baseado no SnappyMail.",
+  "licenca": "AGPL-3.0"
+}
