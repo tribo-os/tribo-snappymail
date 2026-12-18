@@ -39,6 +39,8 @@ export class TupaApp {
 
   bindCompose() {
     globalEventBus.on('tupa:accounts', () => TupaAccounts.open());
+    tupaState.subscribe('folder', () => TupaAccounts.close());
+    tupaState.subscribe('label', () => TupaAccounts.close());
     globalEventBus.on('tupa:compose', (options) => TupaCompose.open(options || {}));
 
     globalEventBus.on('tupa:send', async (draft) => {

@@ -1,5 +1,6 @@
 /**
- * Tupã / Tribo Mail — Modal de Contas IMAP/SMTP (armazenamento local SQLite + espelho IMAP)
+ * Tupã / Tribo Mail — Painel inline de Contas IMAP/SMTP dentro de .tupa-panes
+ * (largura fluida total, sem modal apertado).
  */
 import { globalEventBus } from '/paje-ui/js/core/EventBus.js';
 import { PajeToast } from '/paje-ui/js/components/PajeToast.js';
@@ -24,91 +25,102 @@ function saveAccountsList(list) {
 }
 
 export class TupaAccounts {
+  static close() {
+    const panes = document.querySelector('.tupa-panes');
+    if (!panes) return;
+    const panel = panes.querySelector('#tupa-accounts-view');
+    if (panel) panel.hidden = true;
+    panes.classList.remove('is-accounts-open');
+  }
+
   static open() {
-    let dlg = document.getElementById('tupa-accounts-dialog');
-    if (!dlg) {
-      dlg = document.createElement('dialog');
-      dlg.id = 'tupa-accounts-dialog';
-      dlg.className = 'tupa-accounts-dialog';
-      dlg.innerHTML = `
-        <div class="tupa-acc-shell">
-          <header class="tupa-acc-head">
+    const panes = document.querySelector('.tupa-panes');
+    if (!panes) return;
+
+    let view = panes.querySelector('#tupa-accounts-view');
+    if (!view) {
+      view = document.createElement('section');
+      view.id = 'tupa-accounts-view';
+      view.className = 'tupa-accounts-view';
+      view.setAttribute('aria-label', 'Configuração de Contas de E-mail');
+      view.innerHTML = `
+        <header class="tupa-acc-head">
+          <div class="tupa-acc-head-left">
+            <button type="button" class="paje-btn paje-btn-sm" data-close-acc>← Voltar aos e-mails</button>
             <div>
               <h3>Contas de E-mail (IMAP / SMTP)</h3>
-              <small>Espelhamento IMAP em SQLite local — zero PHP, credenciais mantidas apenas neste computador.</small>
+              <small>Espelhamento IMAP em SQLite local — zero PHP, credenciais mantidas apenas nesta máquina.</small>
             </div>
-            <button type="button" class="tupa-icon-btn" data-close aria-label="Fechar">✕</button>
-          </header>
-          <div class="tupa-acc-body">
-            <aside class="tupa-acc-list-col">
-              <div class="tupa-sidebar-title">Contas configuradas</div>
-              <div id="tupa-acc-saved" class="tupa-acc-saved"></div>
-              <button type="button" id="tupa-acc-new" class="paje-btn paje-btn-sm" style="width:100%;">+ Nova conta</button>
-            </aside>
-            <form id="tupa-acc-form" class="tupa-acc-form">
-              <input type="hidden" id="tupa-acc-id">
-              <div class="tupa-acc-presets" role="group" aria-label="Provedor">
-                <button type="button" class="tupa-acc-preset is-active" data-preset="gmail">Gmail</button>
-                <button type="button" class="tupa-acc-preset" data-preset="outlook">Hotmail / Outlook</button>
-                <button type="button" class="tupa-acc-preset" data-preset="icloud">iCloud</button>
-                <button type="button" class="tupa-acc-preset" data-preset="yahoo">Yahoo</button>
-                <button type="button" class="tupa-acc-preset" data-preset="custom">Personalizado</button>
-              </div>
-              <div class="tupa-acc-grid-2">
-                <label><span>Nome de exibição</span><input id="tupa-acc-name" class="paje-input" required placeholder="Gleison"></label>
-                <label><span>E-mail</span><input id="tupa-acc-email" type="email" class="paje-input" required placeholder="voce@gmail.com"></label>
-              </div>
-              <label><span>Senha ou Senha de Aplicativo</span><input id="tupa-acc-pass" type="password" autocomplete="new-password" class="paje-input" placeholder="Para Gmail/Hotmail utilize Senha de App"></label>
-              <fieldset class="tupa-acc-box">
-                <legend>Recebimento (IMAP — Espelho)</legend>
-                <div class="tupa-acc-grid-3">
-                  <label><span>Servidor IMAP</span><input id="tupa-imap-host" class="paje-input" required placeholder="imap.gmail.com"></label>
-                  <label><span>Porta</span><input id="tupa-imap-port" type="number" class="paje-input" required value="993"></label>
-                  <label><span>Segurança</span>
-                    <select id="tupa-imap-tls" class="paje-input">
-                      <option value="ssl">SSL/TLS (993)</option>
-                      <option value="starttls">STARTTLS (143)</option>
-                    </select>
-                  </label>
-                </div>
-              </fieldset>
-              <fieldset class="tupa-acc-box">
-                <legend>Envio (SMTP)</legend>
-                <div class="tupa-acc-grid-3">
-                  <label><span>Servidor SMTP</span><input id="tupa-smtp-host" class="paje-input" required placeholder="smtp.gmail.com"></label>
-                  <label><span>Porta</span><input id="tupa-smtp-port" type="number" class="paje-input" required value="587"></label>
-                  <label><span>Segurança</span>
-                    <select id="tupa-smtp-tls" class="paje-input">
-                      <option value="starttls">STARTTLS (587)</option>
-                      <option value="ssl">SSL/TLS (465)</option>
-                    </select>
-                  </label>
-                </div>
-              </fieldset>
-              <label class="tupa-acc-mirror">
-                <input id="tupa-acc-mirror" type="checkbox" checked>
-                <span><strong>Espelhamento IMAP seguro:</strong> manter todas as mensagens originais no servidor (nunca apagar ao sincronizar).</span>
-              </label>
-              <div id="tupa-acc-status" class="tupa-acc-status" role="status"></div>
-              <footer class="tupa-acc-foot">
-                <button type="button" id="tupa-acc-test" class="paje-btn paje-btn-sm">Testar conexão</button>
-                <button type="button" id="tupa-acc-del" class="paje-btn paje-btn-sm" hidden>Remover</button>
-                <span style="flex:1"></span>
-                <button type="submit" class="paje-btn paje-btn-primary paje-btn-sm">Salvar conta</button>
-              </footer>
-            </form>
           </div>
+          <button type="button" id="tupa-acc-new" class="paje-btn paje-btn-primary paje-btn-sm">+ Nova conta</button>
+        </header>
+        <div class="tupa-acc-body">
+          <aside class="tupa-acc-list-col">
+            <div class="tupa-sidebar-title">Contas configuradas</div>
+            <div id="tupa-acc-saved" class="tupa-acc-saved"></div>
+          </aside>
+          <form id="tupa-acc-form" class="tupa-acc-form">
+            <input type="hidden" id="tupa-acc-id">
+            <div class="tupa-acc-presets" role="group" aria-label="Provedor">
+              <button type="button" class="tupa-acc-preset is-active" data-preset="gmail">Gmail</button>
+              <button type="button" class="tupa-acc-preset" data-preset="outlook">Hotmail / Outlook</button>
+              <button type="button" class="tupa-acc-preset" data-preset="icloud">iCloud</button>
+              <button type="button" class="tupa-acc-preset" data-preset="yahoo">Yahoo</button>
+              <button type="button" class="tupa-acc-preset" data-preset="custom">Personalizado</button>
+            </div>
+            <div class="tupa-acc-grid-2">
+              <label><span>Nome de exibição</span><input id="tupa-acc-name" class="paje-input" required placeholder="Gleison"></label>
+              <label><span>Endereço de e-mail</span><input id="tupa-acc-email" type="email" class="paje-input" required placeholder="voce@gmail.com"></label>
+            </div>
+            <label><span>Senha ou Senha de Aplicativo</span><input id="tupa-acc-pass" type="password" autocomplete="new-password" class="paje-input" placeholder="Para Gmail/Hotmail utilize Senha de App"></label>
+            <fieldset class="tupa-acc-box">
+              <legend>Recebimento (IMAP — Espelho)</legend>
+              <div class="tupa-acc-grid-3">
+                <label><span>Servidor IMAP</span><input id="tupa-imap-host" class="paje-input" required placeholder="imap.gmail.com"></label>
+                <label><span>Porta</span><input id="tupa-imap-port" type="number" class="paje-input" required value="993"></label>
+                <label><span>Segurança</span>
+                  <select id="tupa-imap-tls" class="paje-input">
+                    <option value="ssl">SSL/TLS (993)</option>
+                    <option value="starttls">STARTTLS (143)</option>
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+            <fieldset class="tupa-acc-box">
+              <legend>Envio (SMTP)</legend>
+              <div class="tupa-acc-grid-3">
+                <label><span>Servidor SMTP</span><input id="tupa-smtp-host" class="paje-input" required placeholder="smtp.gmail.com"></label>
+                <label><span>Porta</span><input id="tupa-smtp-port" type="number" class="paje-input" required value="587"></label>
+                <label><span>Segurança</span>
+                  <select id="tupa-smtp-tls" class="paje-input">
+                    <option value="starttls">STARTTLS (587)</option>
+                    <option value="ssl">SSL/TLS (465)</option>
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+            <label class="tupa-acc-mirror">
+              <input id="tupa-acc-mirror" type="checkbox" checked>
+              <span><strong>Espelhamento IMAP seguro:</strong> manter todas as mensagens originais no servidor (nunca apagar ao sincronizar).</span>
+            </label>
+            <div id="tupa-acc-status" class="tupa-acc-status" role="status"></div>
+            <footer class="tupa-acc-foot">
+              <button type="button" id="tupa-acc-test" class="paje-btn paje-btn-sm">Testar conexão</button>
+              <button type="button" id="tupa-acc-del" class="paje-btn paje-btn-sm" hidden>Remover conta</button>
+              <span style="flex:1"></span>
+              <button type="submit" class="paje-btn paje-btn-primary paje-btn-sm">Salvar conta</button>
+            </footer>
+          </form>
         </div>
       `;
-      document.body.appendChild(dlg);
-      dlg.querySelector('[data-close]').onclick = () => dlg.close();
-      dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+      panes.appendChild(view);
+      view.querySelector('[data-close-acc]').onclick = () => TupaAccounts.close();
     }
 
-    const $ = id => dlg.querySelector('#' + id);
+    const $ = id => view.querySelector('#' + id);
     const applyPreset = key => {
       const p = PRESETS[key] || PRESETS.custom;
-      dlg.querySelectorAll('.tupa-acc-preset').forEach(b => b.classList.toggle('is-active', b.dataset.preset === key));
+      view.querySelectorAll('.tupa-acc-preset').forEach(b => b.classList.toggle('is-active', b.dataset.preset === key));
       if (p.imapHost) $('tupa-imap-host').value = p.imapHost;
       $('tupa-imap-port').value = p.imapPort;
       $('tupa-imap-tls').value = p.imapTls;
@@ -138,14 +150,14 @@ export class TupaAccounts {
       const list = loadSavedAccounts();
       const host = $('tupa-acc-saved');
       if (!list.length) {
-        host.innerHTML = '<small style="opacity:.7;">Nenhuma conta configurada ainda.</small>';
+        host.innerHTML = '<div class="tupa-acc-empty">Nenhuma conta cadastrada.<br>Preencha ao lado para adicionar Gmail, Hotmail ou IMAP próprio.</div>';
         return;
       }
       host.innerHTML = list.map(a => `
         <button type="button" class="tupa-acc-card ${a.id === $('tupa-acc-id').value ? 'is-active' : ''}" data-acc="${escapeHtml(a.id)}">
           <strong>${escapeHtml(a.name)}</strong>
           <span>${escapeHtml(a.email)}</span>
-          <small>${escapeHtml(a.imapHost)}:${escapeHtml(String(a.imapPort))}</small>
+          <small>${escapeHtml(a.imapHost)}:${escapeHtml(String(a.imapPort))} · ${a.mirrorOnly !== false ? 'Espelho IMAP' : 'Padrão'}</small>
         </button>
       `).join('');
       host.querySelectorAll('[data-acc]').forEach(btn => {
@@ -157,14 +169,14 @@ export class TupaAccounts {
       });
     };
 
-    dlg.querySelectorAll('.tupa-acc-preset').forEach(b => { b.onclick = () => applyPreset(b.dataset.preset); });
-    $('tupa-acc-new').onclick = () => { fillForm(null); renderList(); };
+    view.querySelectorAll('.tupa-acc-preset').forEach(b => { b.onclick = () => applyPreset(b.dataset.preset); });
+    $('tupa-acc-new').onclick = () => { fillForm(null); renderList(); $('tupa-acc-name').focus(); };
     $('tupa-acc-test').onclick = () => {
       const h = $('tupa-imap-host').value.trim();
       const p = $('tupa-imap-port').value;
       $('tupa-acc-status').textContent = h
-        ? `Parâmetros prontos (${h}:${p}). Conexão IMAP real entra na etapa FastAPI + SQLite.`
-        : 'Informe o servidor IMAP.';
+        ? `Parâmetros validados (${h}:${p}). Teste IMAP real será conectado na etapa FastAPI + SQLite.`
+        : 'Informe o servidor IMAP antes de testar.';
     };
     $('tupa-acc-del').onclick = () => {
       const id = $('tupa-acc-id').value;
@@ -179,7 +191,7 @@ export class TupaAccounts {
       ev.preventDefault();
       const list = loadSavedAccounts();
       const id = $('tupa-acc-id').value || ('acc-' + Date.now());
-      const preset = dlg.querySelector('.tupa-acc-preset.is-active')?.dataset.preset || 'custom';
+      const preset = view.querySelector('.tupa-acc-preset.is-active')?.dataset.preset || 'custom';
       const item = {
         id,
         name: $('tupa-acc-name').value.trim(),
@@ -206,6 +218,7 @@ export class TupaAccounts {
     const existing = loadSavedAccounts();
     fillForm(existing[0] || null);
     renderList();
-    if (!dlg.open) dlg.showModal();
+    view.hidden = false;
+    panes.classList.add('is-accounts-open');
   }
 }
