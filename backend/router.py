@@ -163,6 +163,17 @@ def _public_account(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _safe_decode(raw: bytes, charset: str | None) -> str:
+    for enc in (charset, "utf-8", "latin-1"):
+        if not enc:
+            continue
+        try:
+            return raw.decode(enc, errors="replace")
+        except (LookupError, TypeError):
+            continue
+    return raw.decode("latin-1", errors="replace")
+
+
 def _decode_header(val: str | None) -> str:
     if not val:
         return ""
@@ -170,7 +181,7 @@ def _decode_header(val: str | None) -> str:
     out = []
     for chunk, enc in parts:
         if isinstance(chunk, bytes):
-            out.append(chunk.decode(enc or "utf-8", errors="replace"))
+            out.append(_safe_decode(chunk, enc))
         else:
             out.append(str(chunk))
     return "".join(out).strip()
@@ -195,16 +206,13 @@ def _extract_body_and_attachments(msg: email.message.Message) -> tuple[str, list
                 continue
             if ctype == "text/plain" and not text_body:
                 payload = part.get_payload(decode=True) or b""
-                charset = part.get_content_charset() or "utf-8"
-                text_body = payload.decode(charset, errors="replace")
+                text_body = _safe_decode(payload, part.get_content_charset())
             elif ctype == "text/html" and not html_body:
                 payload = part.get_payload(decode=True) or b""
-                charset = part.get_content_charset() or "utf-8"
-                html_body = payload.decode(charset, errors="replace")
+                html_body = _safe_decode(payload, part.get_content_charset())
     else:
         payload = msg.get_payload(decode=True) or b""
-        charset = msg.get_content_charset() or "utf-8"
-        text_body = payload.decode(charset, errors="replace")
+        text_body = _safe_decode(payload, msg.get_content_charset())
     return (text_body or html_body or "").strip(), attachments
 
 
