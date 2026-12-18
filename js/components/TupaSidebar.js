@@ -24,10 +24,13 @@ export class TupaSidebar extends PajeElement {
     const host = this.querySelector('#tupa-sidebar-scroll');
     if (!host) return;
 
+    const route = tupaState.get('route');
+    const activeAccountId = route.accountId || null;
+
     const [accounts, unified, labels, stats] = await Promise.all([
       mailStore.accounts(),
       mailStore.folders(null),
-      mailStore.labels(),
+      mailStore.labels(activeAccountId),
       mailStore.stats()
     ]);
 
@@ -35,6 +38,9 @@ export class TupaSidebar extends PajeElement {
       account,
       folders: await mailStore.folders(account.id)
     })));
+
+    const activeAccountObj = activeAccountId ? accounts.find(a => a.id === activeAccountId) : null;
+    const labelsHeading = activeAccountObj ? `Marcadores · ${activeAccountObj.name}` : 'Marcadores';
 
     host.innerHTML = `
       <section class="tupa-sidebar-section">
@@ -56,14 +62,14 @@ export class TupaSidebar extends PajeElement {
       `).join('')}
 
       <section class="tupa-sidebar-section">
-        <div class="tupa-sidebar-title">Marcadores</div>
-        ${labels.map(label => `
-          <button type="button" class="tupa-folder" data-label="${label.id}">
+        <div class="tupa-sidebar-title">${escapeHtml(labelsHeading)}</div>
+        ${labels.length ? labels.map(label => `
+          <button type="button" class="tupa-folder" data-label="${escapeHtml(label.id)}" data-label-account="${escapeHtml(label.accountId || '')}">
             <span class="tupa-label-dot" style="--color: ${label.color}"></span>
             <span class="tupa-folder-name">${escapeHtml(label.name)}</span>
             ${label.count ? `<span class="tupa-folder-count is-muted">${label.count}</span>` : ''}
           </button>
-        `).join('')}
+        `).join('') : `<div style="padding:6px 12px;font-size:12px;color:var(--paje-color-text-muted);opacity:0.75;">Nenhum marcador sincronizado</div>`}
       </section>
     `;
 
@@ -106,7 +112,10 @@ export class TupaSidebar extends PajeElement {
     });
 
     this.querySelectorAll('[data-label]').forEach(button => {
-      this.listen(button, 'click', () => tupaState.go({ label: button.dataset.label }));
+      this.listen(button, 'click', () => {
+        const labelAccount = button.dataset.labelAccount || tupaState.get('route').accountId || null;
+        tupaState.go({ accountId: labelAccount, label: button.dataset.label });
+      });
     });
 
     this.querySelectorAll('[data-account]').forEach(item => {
@@ -134,7 +143,16 @@ export class TupaSidebar extends PajeElement {
   }
 
   setupEvents() {
-    tupaState.subscribe('route', () => this.syncActive());
+    this._lastAccountId = tupaState.get('route').accountId || null;
+    tupaState.subscribe('route', (route) => {
+      const nextAcc = route?.accountId || null;
+      if (nextAcc !== this._lastAccountId) {
+        this._lastAccountId = nextAcc;
+        this.refresh();
+      } else {
+        this.syncActive();
+      }
+    });
     globalEventBus.on('tupa:mail-changed', () => this.refresh());
 
     this.refresh();

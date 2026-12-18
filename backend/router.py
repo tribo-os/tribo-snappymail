@@ -10,9 +10,11 @@ import email.header
 import email.utils
 import hashlib
 import hmac
+import html as html_lib
 import imaplib
 import json
 import os
+import re
 import secrets
 import smtplib
 import sqlite3
@@ -133,11 +135,34 @@ def _db() -> sqlite3.Connection:
             date TEXT NOT NULL,
             preview TEXT NOT NULL DEFAULT '',
             body TEXT NOT NULL DEFAULT '',
+            body_html TEXT NOT NULL DEFAULT '',
             read INTEGER NOT NULL DEFAULT 0,
             starred INTEGER NOT NULL DEFAULT 0,
             labels_json TEXT NOT NULL DEFAULT '[]',
             attachments_json TEXT NOT NULL DEFAULT '[]',
             UNIQUE(account_id, folder, uid)
+        )
+    """)
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
+    if "body_html" not in cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN body_html TEXT NOT NULL DEFAULT ''")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS labels (
+            id TEXT PRIMARY KEY,
+            account_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            remote_name TEXT NOT NULL DEFAULT '',
+            color TEXT NOT NULL DEFAULT '#3b82f6',
+            UNIQUE(account_id, name)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS trusted_image_domains (
+            id TEXT PRIMARY KEY,
+            pattern TEXT NOT NULL UNIQUE,
+            mode TEXT NOT NULL DEFAULT 'domain',
+            label TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
         )
     """)
     conn.commit()
@@ -187,15 +212,85 @@ def _decode_header(val: str | None) -> str:
     return "".join(out).strip()
 
 
-def _extract_body_and_attachments(msg: email.message.Message) -> tuple[str, list[dict[str, Any]]]:
+_LABEL_PALETTE = (
+    "#E67E22", "#3498DB", "#9B59B6", "#2ECC71", "#E74C3C",
+    "#1ABC9C", "#F39C12", "#EC4899", "#6366F1", "#14B8A6",
+)
+
+
+def _label_color(name: str) -> str:
+    h = int(hashlib.sha256(name.encode("utf-8", errors="ignore")).hexdigest()[:8], 16)
+    return _LABEL_PALETTE[h % len(_LABEL_PALETTE)]
+
+
+def _label_id(account_id: str, name: str) -> str:
+    digest = hashlib.sha256(f"{account_id}:{name}".encode("utf-8", errors="ignore")).hexdigest()[:12]
+    return f"lbl-{digest}"
+
+
+def _decode_imap_utf7(raw: str) -> str:
+    """Decodifica nomes de pastas IMAP em Modified UTF-7 (RFC 3501)."""
+    if "&" not in raw:
+        return raw
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch != "&":
+            out.append(ch)
+            i += 1
+            continue
+        end = raw.find("-", i + 1)
+        if end == -1:
+            out.append(raw[i:])
+            break
+        if end == i + 1:
+            out.append("&")
+        else:
+            b64 = raw[i + 1:end].replace(",", "/")
+            pad = (-len(b64)) % 4
+            try:
+                decoded = base64.b64decode(b64 + ("=" * pad)).decode("utf-16-be", errors="replace")
+                out.append(decoded)
+            except Exception:
+                out.append(raw[i:end + 1])
+        i = end + 1
+    return "".join(out)
+
+
+def _html_to_text(raw_html: str) -> str:
+    if not raw_html:
+        return ""
+    cleaned = re.sub(r"(?is)<(script|style|head)[^>]*>.*?</\1>", " ", raw_html)
+    cleaned = re.sub(r"(?i)<br\s*/?>", "\n", cleaned)
+    cleaned = re.sub(r"(?i)</(p|div|li|tr|h[1-6])>", "\n", cleaned)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = html_lib.unescape(cleaned)
+    cleaned = re.sub(r"[ \t\r\f\v]+", " ", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _extract_body_and_attachments(msg: email.message.Message) -> tuple[str, str, list[dict[str, Any]]]:
     text_body = ""
     html_body = ""
     attachments: list[dict[str, Any]] = []
+    inline_cids: dict[str, str] = {}
+    safe_inline_mimes = {"image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"}
+
     if msg.is_multipart():
         for part in msg.walk():
-            ctype = part.get_content_type()
+            ctype = (part.get_content_type() or "").lower()
             disp = str(part.get("Content-Disposition") or "").lower()
+            cid = str(part.get("Content-ID") or "").strip().strip("<>")
             filename = part.get_filename()
+            if cid and ctype in safe_inline_mimes:
+                payload = part.get_payload(decode=True) or b""
+                if 0 < len(payload) <= 262144:
+                    b64 = base64.b64encode(payload).decode("ascii")
+                    inline_cids[cid] = f"data:{ctype};base64,{b64}"
+                continue
             if filename or "attachment" in disp:
                 payload = part.get_payload(decode=True) or b""
                 attachments.append({
@@ -211,9 +306,22 @@ def _extract_body_and_attachments(msg: email.message.Message) -> tuple[str, list
                 payload = part.get_payload(decode=True) or b""
                 html_body = _safe_decode(payload, part.get_content_charset())
     else:
+        ctype = (msg.get_content_type() or "").lower()
         payload = msg.get_payload(decode=True) or b""
-        text_body = _safe_decode(payload, msg.get_content_charset())
-    return (text_body or html_body or "").strip(), attachments
+        decoded = _safe_decode(payload, msg.get_content_charset())
+        if ctype == "text/html":
+            html_body = decoded
+        else:
+            text_body = decoded
+
+    if html_body and inline_cids:
+        for cid, data_uri in inline_cids.items():
+            html_body = html_body.replace(f"cid:{cid}", data_uri)
+
+    if not text_body and html_body:
+        text_body = _html_to_text(html_body)
+
+    return text_body.strip(), html_body.strip(), attachments
 
 
 def _connect_imap(host: str, port: int, tls_mode: str, user: str, password: str):
@@ -262,6 +370,12 @@ class SendPayload(BaseModel):
     cc: list[str] = []
     subject: str
     body: str
+
+
+class ImageDomainPayload(BaseModel):
+    pattern: str
+    mode: str = "domain"  # 'domain' | 'regex'
+    label: str = ""
 
 
 @router.get("/accounts")
@@ -326,6 +440,7 @@ def delete_account(account_id: str):
     conn = _db()
     try:
         conn.execute("DELETE FROM messages WHERE account_id = ?", (account_id,))
+        conn.execute("DELETE FROM labels WHERE account_id = ?", (account_id,))
         conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
         conn.commit()
         return {"ok": True}
@@ -369,12 +484,13 @@ def test_account(payload: AccountPayload):
     return {"ok": True, "inboxCount": total, "detail": f"IMAP e SMTP autenticados com sucesso! ({total} mensagens na Caixa de Entrada)"}
 
 
-def _discover_imap_folders(imap) -> dict[str, str]:
-    """Mapeia pastas padrão (inbox, sent, drafts, spam, trash) via RFC 6154 SPECIAL-USE e nomes comuns."""
+def _discover_imap_folders(imap) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """Mapeia pastas padrão (inbox, sent, drafts, spam, trash) e retorna marcadores/pastas reais do usuário."""
     mapping: dict[str, str] = {"inbox": "INBOX"}
+    custom_labels: list[tuple[str, str]] = []
     typ, boxes = imap.list()
     if typ != "OK" or not boxes:
-        return mapping
+        return mapping, custom_labels
     fallbacks = {
         "sent": ("sent", "enviados", "sent mail", "sent items", "e-mails enviados"),
         "drafts": ("draft", "rascunhos", "drafts"),
@@ -387,18 +503,17 @@ def _discover_imap_folders(imap) -> dict[str, str]:
         "\\junk": "spam",
         "\\trash": "trash",
     }
+    ignored_system_flags = {"\\all", "\\important", "\\flagged", "\\sent", "\\drafts", "\\junk", "\\trash"}
     parsed_boxes: list[tuple[str, str]] = []
     for raw in boxes:
         if not isinstance(raw, bytes):
             continue
         line = raw.decode("utf-8", errors="replace")
-        # Format: (\HasNoChildren \Sent) "/" "[Gmail]/Sent Mail"
         if ")" not in line:
             continue
         flags_part, rest = line.split(")", 1)
         flags_lower = flags_part.lower()
         rest = rest.strip()
-        # Extract mailbox name after delimiter
         parts = rest.split(" ", 1)
         if len(parts) < 2:
             continue
@@ -415,11 +530,58 @@ def _discover_imap_folders(imap) -> dict[str, str]:
         if key in mapping:
             continue
         for _, mbox in parsed_boxes:
-            low = mbox.lower().split("/")[-1]
+            low = _decode_imap_utf7(mbox).lower().split("/")[-1]
             if any(n in low for n in names):
                 mapping[key] = mbox
                 break
-    return mapping
+
+    mapped_boxes = {v.lower() for v in mapping.values()}
+    seen_names: set[str] = set()
+    for flags_lower, mbox in parsed_boxes:
+        if mbox.lower() in mapped_boxes or mbox.upper() == "INBOX":
+            continue
+        if any(f in flags_lower for f in ignored_system_flags):
+            continue
+        decoded = _decode_imap_utf7(mbox).strip()
+        low_dec = decoded.lower()
+        if not decoded or low_dec.startswith("[gmail]") or low_dec in ("notes", "chats"):
+            continue
+        if low_dec in seen_names:
+            continue
+        seen_names.add(low_dec)
+        custom_labels.append((decoded, mbox))
+
+    return mapping, custom_labels
+
+
+def _parse_gm_labels(meta_text: str) -> list[str]:
+    """Extrai marcadores reais do Gmail de `X-GM-LABELS (...)`, ignorando flags de sistema (`\\...`)."""
+    m = re.search(r"X-GM-LABELS\s*\(([^)]*)\)", meta_text, flags=re.IGNORECASE)
+    if not m:
+        return []
+    inner = m.group(1)
+    tokens = re.findall(r'"((?:\\.|[^"\\])*)"|([^\s()]+)', inner)
+    out: list[str] = []
+    for quoted, bare in tokens:
+        raw = quoted if quoted else bare
+        if not raw:
+            continue
+        raw = raw.replace('\\"', '"').replace("\\\\", "\\")
+        if raw.startswith("\\"):
+            continue
+        decoded = _decode_imap_utf7(raw).strip()
+        if decoded and not decoded.lower().startswith("[gmail]"):
+            out.append(decoded)
+    return out
+
+
+def _upsert_account_label(conn: sqlite3.Connection, account_id: str, name: str, remote_name: str = "") -> str:
+    lid = _label_id(account_id, name)
+    conn.execute("""
+        INSERT OR IGNORE INTO labels (id, account_id, name, remote_name, color)
+        VALUES (?, ?, ?, ?, ?)
+    """, (lid, account_id, name, remote_name or name, _label_color(name)))
+    return lid
 
 
 def _quote_mbox(mbox: str) -> str:
@@ -444,7 +606,10 @@ def sync_account(account_id: str, folder: str = "inbox", limit: int = 20):
         synced = 0
         imap = _connect_imap(acc["imap_host"], int(acc["imap_port"]), acc["imap_tls"], acc["email"], pwd)
         try:
-            folders = _discover_imap_folders(imap)
+            folders, custom_labels = _discover_imap_folders(imap)
+            if folder_key == "inbox":
+                for label_name, remote_name in custom_labels:
+                    _upsert_account_label(conn, account_id, label_name, remote_name)
             remote_box = folders.get(folder_key)
             if not remote_box:
                 return {"ok": True, "folder": folder_key, "synced": 0, "skipped": True}
@@ -453,19 +618,24 @@ def sync_account(account_id: str, folder: str = "inbox", limit: int = 20):
                 return {"ok": True, "folder": folder_key, "synced": 0, "skipped": True}
             typ, data = imap.uid("search", None, "ALL")
             uids = (data[0].split() if typ == "OK" and data and data[0] else [])
+            supports_gm_labels = "gmail" in (acc["imap_host"] or "").lower()
             for raw_uid in reversed(uids[-min(max(limit, 1), 40):]):
                 uid = raw_uid.decode("ascii", errors="ignore")
-                exists = conn.execute(
-                    "SELECT 1 FROM messages WHERE account_id=? AND folder=? AND uid=?",
+                existing = conn.execute(
+                    "SELECT id, body_html FROM messages WHERE account_id=? AND folder=? AND uid=?",
                     (account_id, folder_key, uid),
                 ).fetchone()
-                if exists:
+                if existing and existing["body_html"]:
                     continue
-                ftyp, fdata = imap.uid("fetch", raw_uid, "(RFC822 FLAGS)")
+                fetch_spec = "(RFC822 FLAGS X-GM-LABELS)" if supports_gm_labels else "(RFC822 FLAGS)"
+                ftyp, fdata = imap.uid("fetch", raw_uid, fetch_spec)
+                if ftyp != "OK" and supports_gm_labels:
+                    supports_gm_labels = False
+                    ftyp, fdata = imap.uid("fetch", raw_uid, "(RFC822 FLAGS)")
                 if ftyp != "OK" or not fdata or not isinstance(fdata[0], tuple):
                     continue
                 raw_msg = fdata[0][1]
-                flags = fdata[0][0].decode("latin1", errors="ignore")
+                meta_text = fdata[0][0].decode("latin1", errors="ignore")
                 parsed = email.message_from_bytes(raw_msg)
                 from_name, from_email = email.utils.parseaddr(parsed.get("From", ""))
                 from_name = _decode_header(from_name) or from_email
@@ -476,21 +646,34 @@ def sync_account(account_id: str, folder: str = "inbox", limit: int = 20):
                     iso_date = dt.isoformat()
                 except Exception:
                     iso_date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-                body, attachments = _extract_body_and_attachments(parsed)
-                preview = " ".join(body.split())[:140]
+                body_text, body_html, attachments = _extract_body_and_attachments(parsed)
+                preview = " ".join(body_text.split())[:140]
                 msg_id = f"imap-{account_id}-{folder_key}-{uid}"
-                is_read = 1 if ("\\Seen" in flags or folder_key in ("sent", "drafts")) else 0
-                is_starred = 1 if "\\Flagged" in flags else 0
+                is_read = 1 if ("\\Seen" in meta_text or folder_key in ("sent", "drafts")) else 0
+                is_starred = 1 if "\\Flagged" in meta_text else 0
+                msg_label_ids: list[str] = []
+                for lname in _parse_gm_labels(meta_text):
+                    msg_label_ids.append(_upsert_account_label(conn, account_id, lname))
                 to_list = [{"name": _decode_header(n) or e, "email": e} for n, e in email.utils.getaddresses([parsed.get("To", "")]) if e]
-                conn.execute("""
-                    INSERT OR IGNORE INTO messages
-                    (id, account_id, folder, uid, thread_id, from_name, from_email, to_json, cc_json, subject, date, preview, body, read, starred, labels_json, attachments_json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, '[]', ?)
-                """, (
-                    msg_id, account_id, folder_key, uid, msg_id, from_name, from_email,
-                    json.dumps(to_list), subject, iso_date, preview, body[:65000],
-                    is_read, is_starred, json.dumps(attachments),
-                ))
+                if existing:
+                    conn.execute("""
+                        UPDATE messages
+                        SET preview=?, body=?, body_html=?, labels_json=?, attachments_json=?
+                        WHERE id=?
+                    """, (
+                        preview, body_text[:65000], body_html[:250000],
+                        json.dumps(msg_label_ids), json.dumps(attachments), existing["id"],
+                    ))
+                else:
+                    conn.execute("""
+                        INSERT OR IGNORE INTO messages
+                        (id, account_id, folder, uid, thread_id, from_name, from_email, to_json, cc_json, subject, date, preview, body, body_html, read, starred, labels_json, attachments_json)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        msg_id, account_id, folder_key, uid, msg_id, from_name, from_email,
+                        json.dumps(to_list), subject, iso_date, preview, body_text[:65000], body_html[:250000],
+                        is_read, is_starred, json.dumps(msg_label_ids), json.dumps(attachments),
+                    ))
                 synced += 1
         finally:
             try:
@@ -506,6 +689,114 @@ def sync_account(account_id: str, folder: str = "inbox", limit: int = 20):
         raise
     except Exception as exc:
         raise HTTPException(500, f"Erro ao sincronizar IMAP ({folder_key}): {exc}")
+    finally:
+        conn.close()
+
+
+@router.get("/labels")
+def list_labels(account_id: str | None = None):
+    conn = _db()
+    try:
+        if account_id:
+            rows = conn.execute(
+                "SELECT * FROM labels WHERE account_id = ? ORDER BY name COLLATE NOCASE ASC",
+                (account_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM labels ORDER BY name COLLATE NOCASE ASC").fetchall()
+        return {
+            "labels": [
+                {
+                    "id": r["id"],
+                    "accountId": r["account_id"],
+                    "name": r["name"],
+                    "remoteName": r["remote_name"],
+                    "color": r["color"],
+                }
+                for r in rows
+            ]
+        }
+    finally:
+        conn.close()
+
+
+@router.get("/security/image-domains")
+def list_trusted_image_domains():
+    conn = _db()
+    try:
+        rows = conn.execute("SELECT * FROM trusted_image_domains ORDER BY created_at DESC").fetchall()
+        return {
+            "rules": [
+                {
+                    "id": r["id"],
+                    "pattern": r["pattern"],
+                    "mode": r["mode"],
+                    "label": r["label"],
+                    "createdAt": r["created_at"],
+                }
+                for r in rows
+            ]
+        }
+    finally:
+        conn.close()
+
+
+@router.post("/security/image-domains")
+def add_trusted_image_domain(payload: ImageDomainPayload):
+    pattern = payload.pattern.strip()
+    mode = payload.mode.strip().lower()
+    if mode not in ("domain", "regex"):
+        raise HTTPException(422, "Modo inválido: use 'domain' ou 'regex'.")
+    if not pattern:
+        raise HTTPException(422, "Informe um domínio ou expressão regular.")
+    if mode == "domain":
+        pattern = re.sub(r"^https?://", "", pattern, flags=re.IGNORECASE).split("/")[0].strip().lower()
+        if not re.match(r"^(\*\.)?[a-z0-9.-]+\.[a-z]{2,}$", pattern):
+            raise HTTPException(422, f"Domínio inválido: '{pattern}'. Exemplos: github.com ou *.googleusercontent.com")
+    else:
+        if len(pattern) > 200:
+            raise HTTPException(422, "Regex muito longa (máximo 200 caracteres).")
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise HTTPException(422, f"Regex inválida: {exc}")
+
+    conn = _db()
+    try:
+        existing = conn.execute("SELECT * FROM trusted_image_domains WHERE pattern = ?", (pattern,)).fetchone()
+        if existing:
+            return {
+                "ok": True,
+                "rule": {
+                    "id": existing["id"],
+                    "pattern": existing["pattern"],
+                    "mode": existing["mode"],
+                    "label": existing["label"],
+                    "createdAt": existing["created_at"],
+                },
+            }
+        rid = f"dom-{uuid.uuid4().hex[:10]}"
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        conn.execute(
+            "INSERT INTO trusted_image_domains (id, pattern, mode, label, created_at) VALUES (?, ?, ?, ?, ?)",
+            (rid, pattern, mode, payload.label.strip(), now),
+        )
+        conn.commit()
+        return {
+            "ok": True,
+            "rule": {"id": rid, "pattern": pattern, "mode": mode, "label": payload.label.strip(), "createdAt": now},
+        }
+    finally:
+        conn.close()
+
+
+@router.delete("/security/image-domains/{rule_id}")
+def delete_trusted_image_domain(rule_id: str):
+    conn = _db()
+    try:
+        conn.execute("DELETE FROM trusted_image_domains WHERE id = ?", (rule_id,))
+        conn.commit()
+        return {"ok": True}
     finally:
         conn.close()
 
@@ -538,6 +829,7 @@ def list_messages(account_id: str | None = None, folder: str | None = None):
                 "date": r["date"],
                 "preview": r["preview"],
                 "body": r["body"],
+                "bodyHtml": r["body_html"] or "",
                 "read": bool(r["read"]),
                 "starred": bool(r["starred"]),
                 "important": False,

@@ -6,6 +6,7 @@ import { PajeToast } from '/paje-ui/js/components/PajeToast.js';
 import { escapeHtml } from '/paje-ui/js/core/format.js';
 import { apiUrl } from '/paje-ui/js/core/TriboOrigin.js';
 import { mailStore } from '../services/MailStore.js';
+import { mailSecurity } from '../services/MailSecurity.js';
 
 const APP_API = () => apiUrl('/api/apps/tribo-os--2b1492c4ae9f5710b28a4ad83d871045');
 
@@ -65,7 +66,7 @@ export class TupaAccounts {
     panes.classList.remove('is-accounts-open');
   }
 
-  static async open() {
+  static async open(initialTab = 'accounts') {
     const panes = document.querySelector('.tupa-panes');
     if (!panes) return;
 
@@ -74,19 +75,23 @@ export class TupaAccounts {
       view = document.createElement('section');
       view.id = 'tupa-accounts-view';
       view.className = 'tupa-accounts-view';
-      view.setAttribute('aria-label', 'Configuração de Contas de E-mail');
+      view.setAttribute('aria-label', 'Configurações do Tribo Mail');
       view.innerHTML = `
         <header class="tupa-acc-head">
           <div class="tupa-acc-head-left">
             <button type="button" class="paje-btn paje-btn-sm" data-close-acc>← Voltar aos e-mails</button>
             <div>
-              <h3>Contas de E-mail (IMAP / SMTP)</h3>
-              <small>Espelhamento IMAP em SQLite local — zero PHP, credenciais salvas apenas nesta máquina.</small>
+              <h3>Configurações do Tribo Mail</h3>
+              <small>Espelhamento IMAP em SQLite local e política de segurança para imagens remotas.</small>
             </div>
           </div>
-          <button type="button" id="tupa-acc-new" class="paje-btn paje-btn-primary paje-btn-sm">+ Nova conta</button>
+          <div class="tupa-acc-tabs" role="tablist">
+            <button type="button" class="tupa-acc-preset is-active" data-acc-tab="accounts">Contas IMAP / SMTP</button>
+            <button type="button" class="tupa-acc-preset" data-acc-tab="security">Domínios Seguros (Imagens)</button>
+            <button type="button" id="tupa-acc-new" class="paje-btn paje-btn-primary paje-btn-sm">+ Nova conta</button>
+          </div>
         </header>
-        <div class="tupa-acc-body">
+        <div class="tupa-acc-body" id="tupa-tab-accounts">
           <aside class="tupa-acc-list-col">
             <div class="tupa-sidebar-title">Contas configuradas</div>
             <div id="tupa-acc-saved" class="tupa-acc-saved"></div>
@@ -148,6 +153,51 @@ export class TupaAccounts {
               <button type="submit" class="paje-btn paje-btn-primary paje-btn-sm">Salvar conta</button>
             </footer>
           </form>
+        </div>
+        <div class="tupa-acc-body tupa-sec-body" id="tupa-tab-security" hidden>
+          <aside class="tupa-acc-list-col">
+            <div class="tupa-sidebar-title">Regras autorizadas</div>
+            <div id="tupa-sec-list" class="tupa-acc-saved"></div>
+          </aside>
+          <div class="tupa-acc-form">
+            <fieldset class="tupa-acc-box">
+              <legend>Liberar imagens externas por Domínio ou Regex</legend>
+              <p class="tupa-sec-hint">Por padrão, toda imagem externa (<code>http://</code> / <code>https://</code>) é bloqueada na leitura para evitar pixels de rastreamento e ataques. Apenas domínios que casarem com uma regra abaixo serão renderizados automaticamente.</p>
+              <form id="tupa-sec-form" class="tupa-sec-form">
+                <div class="tupa-acc-grid-3">
+                  <label><span>Tipo de regra</span>
+                    <select id="tupa-sec-mode" class="paje-input">
+                      <option value="domain">Domínio (ex.: github.com)</option>
+                      <option value="regex">Regex (ex.: ^.*\\.google(usercontent)?\\.com$)</option>
+                    </select>
+                  </label>
+                  <label style="grid-column: span 2;"><span>Domínio ou expressão regular</span>
+                    <input id="tupa-sec-pattern" class="paje-input" required placeholder="github.com ou *.googleusercontent.com">
+                  </label>
+                </div>
+                <div class="tupa-acc-grid-2">
+                  <label><span>Descrição (opcional)</span>
+                    <input id="tupa-sec-label" class="paje-input" placeholder="Ex.: CDN do GitHub">
+                  </label>
+                  <div style="display:flex;align-items:flex-end;">
+                    <button type="submit" class="paje-btn paje-btn-primary paje-btn-sm">+ Adicionar regra segura</button>
+                  </div>
+                </div>
+              </form>
+              <div id="tupa-sec-status" class="tupa-acc-status" role="status"></div>
+            </fieldset>
+            <fieldset class="tupa-acc-box">
+              <legend>Testar domínio contra suas regras</legend>
+              <div class="tupa-acc-grid-2">
+                <label><span>Hostname de teste</span>
+                  <input id="tupa-sec-test-host" class="paje-input" placeholder="ci3.googleusercontent.com">
+                </label>
+                <div style="display:flex;align-items:flex-end;">
+                  <div id="tupa-sec-test-result" class="tupa-sec-test-result">Digite um domínio para testar.</div>
+                </div>
+              </div>
+            </fieldset>
+          </div>
         </div>
       `;
       panes.appendChild(view);
@@ -329,8 +379,106 @@ export class TupaAccounts {
       }
     };
 
+    const renderSecurityRules = async () => {
+      const rules = await mailSecurity.loadRules(true);
+      const list = $('tupa-sec-list');
+      if (!list) return;
+      if (!rules.length) {
+        list.innerHTML = '<div class="tupa-acc-empty">Nenhum domínio autorizado ainda.<br>Todas as imagens externas estão bloqueadas por padrão.</div>';
+        return;
+      }
+      list.innerHTML = rules.map(r => `
+        <div class="tupa-sec-rule">
+          <div class="tupa-sec-rule-info">
+            <span class="tupa-sec-badge">${r.mode === 'regex' ? 'REGEX' : 'DOMÍNIO'}</span>
+            <strong>${escapeHtml(r.pattern)}</strong>
+            ${r.label ? `<small>${escapeHtml(r.label)}</small>` : ''}
+          </div>
+          <button type="button" class="paje-btn paje-btn-sm" data-del-rule="${escapeHtml(r.id)}" title="Remover regra">Remover</button>
+        </div>
+      `).join('');
+      list.querySelectorAll('[data-del-rule]').forEach(btn => {
+        btn.onclick = async () => {
+          try {
+            await mailSecurity.removeRule(btn.dataset.delRule);
+            await renderSecurityRules();
+            globalEventBus.emit('tupa:security-changed');
+            PajeToast.show({ type: 'info', title: 'Regra removida', message: 'Domínio removido da lista segura.' });
+          } catch (err) {
+            $('tupa-sec-status').textContent = 'Erro: ' + err.message;
+          }
+        };
+      });
+    };
+
+    const secMode = $('tupa-sec-mode');
+    if (secMode) {
+      secMode.onchange = () => {
+        const pat = $('tupa-sec-pattern');
+        if (!pat) return;
+        pat.placeholder = secMode.value === 'regex'
+          ? '^([a-z0-9-]+\\.)?google(usercontent)?\\.com$'
+          : 'github.com ou *.googleusercontent.com';
+      };
+    }
+
+    const secForm = $('tupa-sec-form');
+    if (secForm) {
+      secForm.onsubmit = async ev => {
+        ev.preventDefault();
+        const mode = $('tupa-sec-mode').value;
+        const pattern = $('tupa-sec-pattern').value.trim();
+        const label = $('tupa-sec-label').value.trim();
+        try {
+          await mailSecurity.addRule(pattern, mode, label);
+          $('tupa-sec-pattern').value = '';
+          $('tupa-sec-label').value = '';
+          $('tupa-sec-status').textContent = `Regra "${pattern}" adicionada com sucesso!`;
+          await renderSecurityRules();
+          globalEventBus.emit('tupa:security-changed');
+          PajeToast.show({ type: 'success', title: 'Domínio seguro salvo', message: pattern });
+        } catch (err) {
+          $('tupa-sec-status').textContent = 'Erro: ' + err.message;
+          PajeToast.show({ type: 'error', title: 'Regra inválida', message: err.message });
+        }
+      };
+    }
+
+    const testInput = $('tupa-sec-test-host');
+    if (testInput) {
+      testInput.oninput = () => {
+        const val = testInput.value.trim();
+        const out = $('tupa-sec-test-result');
+        if (!val) {
+          out.textContent = 'Digite um domínio para testar.';
+          out.dataset.state = '';
+          return;
+        }
+        const host = val.includes('://') ? mailSecurity.extractHost(val) : val.toLowerCase();
+        const allowed = mailSecurity.isDomainAllowed(host);
+        out.textContent = allowed ? `Autorizado (${host})` : `Bloqueado (${host})`;
+        out.dataset.state = allowed ? 'ok' : 'blocked';
+      };
+    }
+
+    const switchTab = async (tab) => {
+      const isSec = tab === 'security';
+      $('tupa-tab-accounts').hidden = isSec;
+      $('tupa-tab-security').hidden = !isSec;
+      $('tupa-acc-new').hidden = isSec;
+      view.querySelectorAll('[data-acc-tab]').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.accTab === tab);
+      });
+      if (isSec) await renderSecurityRules();
+      else await loadAccounts();
+    };
+
+    view.querySelectorAll('[data-acc-tab]').forEach(btn => {
+      btn.onclick = () => switchTab(btn.dataset.accTab);
+    });
+
     view.hidden = false;
     panes.classList.add('is-accounts-open');
-    await loadAccounts();
+    await switchTab(initialTab);
   }
 }

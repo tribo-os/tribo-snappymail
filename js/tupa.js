@@ -41,7 +41,8 @@ export class TupaApp {
   /* ------------------------------ composição ------------------------------ */
 
   bindCompose() {
-    globalEventBus.on('tupa:accounts', () => TupaAccounts.open());
+    globalEventBus.on('tupa:accounts', () => TupaAccounts.open('accounts'));
+    globalEventBus.on('tupa:security', () => TupaAccounts.open('security'));
     tupaState.subscribe('folder', () => TupaAccounts.close());
     tupaState.subscribe('label', () => TupaAccounts.close());
     globalEventBus.on('tupa:compose', (options) => TupaCompose.open(options || {}));
@@ -134,9 +135,26 @@ export class TupaApp {
     globalEventBus.on('tupa:sync', async () => {
       PajeToast.show({
         type: 'info',
-        title: 'Receber mensagens',
-        message: 'A sincronização IMAP chega com o backend.'
+        title: 'Sincronizando',
+        message: 'Atualizando pastas e marcadores via IMAP…'
       });
+      try {
+        const res = await mailStore.syncAllAccounts();
+        globalEventBus.emit('tupa:mail-changed');
+        PajeToast.show({
+          type: 'success',
+          title: 'Sincronização concluída',
+          message: res.accounts
+            ? `${res.synced} novas/atualizadas em ${pluralize(res.accounts, 'conta', 'contas')}.`
+            : 'Nenhuma conta IMAP configurada.'
+        });
+      } catch (err) {
+        PajeToast.show({
+          type: 'error',
+          title: 'Erro ao sincronizar',
+          message: err.message
+        });
+      }
     });
   }
 
@@ -207,6 +225,9 @@ export class TupaApp {
 
       if (typing) return;
 
+      // Nunca interceptar atalhos nativos do sistema/navegador (Ctrl+C, Ctrl+A, Ctrl+R, etc.)
+      if (ctrl || event.altKey) return;
+
       if (event.key === 'Delete') {
         event.preventDefault();
         return globalEventBus.emit('tupa:action', 'trash');
@@ -216,8 +237,11 @@ export class TupaApp {
         return tupaState.set('openThread', null);
       }
 
+      const hasSelection = Boolean(window.getSelection && window.getSelection().toString());
+      if (hasSelection) return;
+
       switch (event.key.toLowerCase()) {
-        case 'c':
+        case 'n':
           event.preventDefault();
           return globalEventBus.emit('tupa:compose', {});
         case 'a': return globalEventBus.emit('tupa:action', 'archive');

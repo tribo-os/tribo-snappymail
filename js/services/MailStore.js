@@ -374,11 +374,25 @@ export class MailStore {
     });
   }
 
-  async labels() {
+  getLabelsSync(accountId = null) {
     const data = this.driver.read();
-    return LABELS.map(label => ({
+    const isReal = Array.isArray(data.accounts) && data.accounts.some(a => String(a.id).startsWith('acc-'));
+    const source = isReal ? (Array.isArray(data.labels) ? data.labels : []) : LABELS;
+    if (!accountId) return source;
+    return source.filter(l => !l.accountId || l.accountId === accountId);
+  }
+
+  async labels(accountId = null) {
+    const data = this.driver.read();
+    const list = this.getLabelsSync(accountId);
+    return list.map(label => ({
       ...label,
-      count: data.messages.filter(message => message.labels.includes(label.id)).length
+      count: data.messages.filter(message =>
+        (!accountId || message.accountId === accountId)
+        && (!label.accountId || message.accountId === label.accountId)
+        && Array.isArray(message.labels)
+        && message.labels.includes(label.id)
+      ).length
     }));
   }
 
@@ -618,13 +632,15 @@ export class MailStore {
 
   async refreshFromBackend() {
     try {
-      const [accRes, msgRes] = await Promise.all([
+      const [accRes, msgRes, lblRes] = await Promise.all([
         fetch(`${APP_API()}/accounts`, { credentials: 'include', cache: 'no-store' }),
         fetch(`${APP_API()}/messages`, { credentials: 'include', cache: 'no-store' }),
+        fetch(`${APP_API()}/labels`, { credentials: 'include', cache: 'no-store' }),
       ]);
       if (!accRes.ok) return false;
       const { accounts = [] } = await accRes.json();
       const { messages = [] } = msgRes.ok ? await msgRes.json() : { messages: [] };
+      const { labels = [] } = lblRes.ok ? await lblRes.json() : { labels: [] };
       if (!accounts.length) return false;
       const data = this.driver.read();
       data.accounts = accounts.map(a => ({
@@ -635,11 +651,40 @@ export class MailStore {
         signature: `—\n${a.name}`,
       }));
       data.messages = messages;
+      data.labels = labels;
       this.driver.write(data);
       return true;
     } catch {
       return false;
     }
+  }
+
+  async syncAllAccounts() {
+    const accounts = await this.accounts();
+    const real = accounts.filter(a => String(a.id).startsWith('acc-'));
+    if (!real.length) return { synced: 0, accounts: 0 };
+    const folders = [
+      { key: 'inbox', limit: 25 },
+      { key: 'sent', limit: 15 },
+      { key: 'drafts', limit: 15 },
+      { key: 'spam', limit: 15 },
+      { key: 'trash', limit: 15 },
+    ];
+    let total = 0;
+    for (const acc of real) {
+      for (const f of folders) {
+        const res = await fetch(`${APP_API()}/accounts/${encodeURIComponent(acc.id)}/sync?folder=${f.key}&limit=${f.limit}`, {
+          method: 'POST',
+          credentials: 'include',
+        });
+        if (res.ok) {
+          const out = await res.json().catch(() => ({}));
+          total += out.synced || 0;
+        }
+      }
+    }
+    await this.refreshFromBackend();
+    return { synced: total, accounts: real.length };
   }
 }
 

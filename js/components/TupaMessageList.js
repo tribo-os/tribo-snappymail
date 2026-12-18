@@ -70,7 +70,8 @@ export class TupaMessageList extends PajeElement {
       if (query.trim()) {
         name.textContent = 'Resultados da busca';
       } else if (route.label) {
-        name.textContent = LABELS.find(label => label.id === route.label)?.name || 'Marcador';
+        const allLabels = mailStore.getLabelsSync();
+        name.textContent = allLabels.find(label => label.id === route.label)?.name || 'Marcador';
       } else {
         name.textContent = SYSTEM_FOLDERS.find(folder => folder.kind === route.folder)?.name || 'Mensagens';
       }
@@ -152,7 +153,7 @@ export class TupaMessageList extends PajeElement {
             ${conversation.labels.length ? `
               <div class="tupa-item-labels">
                 ${conversation.labels.map(id => {
-                  const label = LABELS.find(item => item.id === id);
+                  const label = mailStore.getLabelsSync(message.accountId).find(item => item.id === id);
                   return label ? `<span class="tupa-tag" style="--color: ${label.color}">${escapeHtml(label.name)}</span>` : '';
                 }).join('')}
               </div>
