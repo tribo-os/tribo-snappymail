@@ -486,6 +486,24 @@ export class MailStore {
     });
 
     this.driver.write(data);
+
+    // Persiste no backend SQLite + espelha flags/pasta no IMAP (apenas mensagens reais)
+    const realIds = list.filter(id => /^(imap-|sent-|draft-)/.test(String(id)));
+    if (realIds.length) {
+      const payload = { ids: realIds };
+      if (typeof patch.read === 'boolean') payload.read = patch.read;
+      if (typeof patch.starred === 'boolean') payload.starred = patch.starred;
+      if (typeof patch.folder === 'string') payload.folder = patch.folder;
+      if (Array.isArray(patch.labels)) payload.labels = patch.labels;
+      if (Object.keys(payload).length > 1) {
+        fetch(`${APP_API()}/messages/update`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }).catch(() => {});
+      }
+    }
   }
 
   async markRead(ids, read = true) {
@@ -535,21 +553,48 @@ export class MailStore {
   /** Grava um rascunho novo ou atualiza o existente. */
   async saveDraft(draft) {
     const data = this.driver.read();
-    const existing = data.messages.find(message => message.id === draft.id);
+    const account = data.accounts.find(item => item.id === draft.accountId) || data.accounts[0];
+    let savedId = draft.id || `draft-${Date.now()}`;
 
+    if (account && String(account.id).startsWith('acc-')) {
+      try {
+        const res = await fetch(`${APP_API()}/drafts`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: draft.id || '',
+            accountId: account.id,
+            threadId: draft.threadId || '',
+            to: (draft.to || []).map(p => p.email || p),
+            cc: (draft.cc || []).map(p => p.email || p),
+            subject: draft.subject || '(sem assunto)',
+            body: draft.body || '',
+          }),
+        });
+        if (res.ok) {
+          const out = await res.json();
+          if (out.id) savedId = out.id;
+        }
+      } catch {}
+    }
+
+    const existing = data.messages.find(message => message.id === savedId);
     if (existing) {
-      Object.assign(existing, draft);
+      Object.assign(existing, draft, { id: savedId });
     } else {
       data.messages.push({
-        id: draft.id || `m-draft-${Date.now()}`,
-        threadId: draft.threadId || draft.id,
+        id: savedId,
+        accountId: account?.id || draft.accountId,
+        threadId: draft.threadId || savedId,
         folder: 'drafts',
         read: true,
         starred: false,
         important: false,
         labels: [],
         attachments: [],
-        ...draft
+        ...draft,
+        id: savedId,
       });
     }
 
@@ -560,7 +605,40 @@ export class MailStore {
   async send(draft) {
     const data = this.driver.read();
     const account = data.accounts.find(item => item.id === draft.accountId) || data.accounts[0];
-    const id = draft.id || `m-sent-${Date.now()}`;
+    let id = draft.id || `m-sent-${Date.now()}`;
+
+    const rawAttachments = Array.isArray(draft.attachments) ? draft.attachments : [];
+    const metaAttachments = rawAttachments.map(a => ({
+      name: a.name,
+      size: a.size || 0,
+      mime: a.mime || 'application/octet-stream',
+    }));
+
+    if (account.id.startsWith('acc-')) {
+      const res = await fetch(`${APP_API()}/send`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accountId: account.id,
+          to: (draft.to || []).map(p => p.email || p),
+          cc: (draft.cc || []).map(p => p.email || p),
+          subject: draft.subject,
+          body: draft.body,
+          attachments: rawAttachments.map(a => ({
+            name: a.name,
+            mime: a.mime || 'application/octet-stream',
+            contentBase64: a.contentBase64 || '',
+          })),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `SMTP HTTP ${res.status}`);
+      }
+      const out = await res.json().catch(() => ({}));
+      if (out.id) id = out.id;
+    }
 
     const message = {
       id,
@@ -578,7 +656,7 @@ export class MailStore {
       starred: false,
       important: false,
       labels: [],
-      attachments: draft.attachments || []
+      attachments: metaAttachments
     };
 
     const index = data.messages.findIndex(item => item.id === id);
@@ -586,24 +664,6 @@ export class MailStore {
     else data.messages[index] = message;
 
     this.driver.write(data);
-    if (account.id.startsWith('acc-')) {
-      const res = await fetch(`${APP_API()}/send`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          accountId: account.id,
-          to: (draft.to || []).map(p => p.email || p),
-          cc: (draft.cc || []).map(p => p.email || p),
-          subject: draft.subject,
-          body: draft.body,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || `SMTP HTTP ${res.status}`);
-      }
-    }
     return message;
   }
 

@@ -237,8 +237,11 @@ export class TupaReader extends PajeElement {
                 <paje-symbol name="package" size="13"></paje-symbol>
                 ${pluralize(message.attachments.length, 'anexo', 'anexos')}
               </div>
-              ${message.attachments.map(file => `
-                <button type="button" class="tupa-attachment" data-attachment="${escapeHtml(file.name)}">
+              ${message.attachments.map((file, idx) => `
+                <button type="button" class="tupa-attachment"
+                        data-attachment="${escapeHtml(file.name)}"
+                        data-attachment-msg="${escapeHtml(message.id)}"
+                        data-attachment-idx="${idx}">
                   <paje-symbol name="${ATTACHMENT_SYMBOLS[file.type] || 'file'}" size="18"></paje-symbol>
                   <span class="tupa-attachment-name">${escapeHtml(file.name)}</span>
                   <span class="tupa-attachment-size">${formatSize(file.size)}</span>
@@ -321,7 +324,11 @@ export class TupaReader extends PajeElement {
 
       const attachment = event.target.closest('[data-attachment]');
       if (attachment) {
-        return globalEventBus.emit('tupa:attachment', { name: attachment.dataset.attachment });
+        return globalEventBus.emit('tupa:attachment', {
+          name: attachment.dataset.attachment,
+          messageId: attachment.dataset.attachmentMsg,
+          index: Number(attachment.dataset.attachmentIdx || 0)
+        });
       }
     });
 

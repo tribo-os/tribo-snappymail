@@ -10,6 +10,7 @@ import { globalEventBus } from '/paje-ui/js/core/EventBus.js';
 import { PajeToast } from '/paje-ui/js/components/PajeToast.js';
 import '/paje-ui/js/components/PajeSymbol.js';
 import { pluralize } from '/paje-ui/js/core/format.js';
+import { apiUrl } from '/paje-ui/js/core/TriboOrigin.js';
 
 import { tupaState } from './services/TupaState.js';
 import { mailStore } from './services/MailStore.js';
@@ -72,42 +73,61 @@ export class TupaApp {
     globalEventBus.on('tupa:compose', (options) => TupaCompose.open(options || {}));
 
     globalEventBus.on('tupa:send', async (draft) => {
-      const message = await mailStore.send(draft);
-      globalEventBus.emit('tupa:mail-changed');
-      PajeToast.show({
-        type: 'success',
-        title: 'Mensagem enviada',
-        message: `Para ${message.to.map(person => person.email).join(', ')}`
-      });
-      setTimeout(async () => {
-        try {
-          const res = await mailStore.syncInboxQuick();
-          if (res.synced > 0) globalEventBus.emit('tupa:mail-changed', { silent: true });
-        } catch {}
-      }, 6000);
+      try {
+        const message = await mailStore.send(draft);
+        globalEventBus.emit('tupa:mail-changed');
+        PajeToast.show({
+          type: 'success',
+          title: 'Mensagem enviada',
+          message: `Para ${message.to.map(person => person.email).join(', ')}`
+        });
+        setTimeout(async () => {
+          try {
+            const res = await mailStore.syncInboxQuick();
+            if (res.synced > 0) globalEventBus.emit('tupa:mail-changed', { silent: true });
+          } catch {}
+        }, 6000);
+      } catch (err) {
+        PajeToast.show({
+          type: 'error',
+          title: 'Erro ao enviar',
+          message: err.message || 'Falha no envio SMTP.'
+        });
+      }
     });
 
     globalEventBus.on('tupa:save-draft', async (draft) => {
       await mailStore.saveDraft({
         ...draft,
-        from: { name: 'Gleison', email: 'gleison@pajeos.dev' },
         date: new Date().toISOString(),
-        preview: draft.body.slice(0, 140)
+        preview: (draft.body || '').slice(0, 140)
       });
       globalEventBus.emit('tupa:mail-changed');
       PajeToast.show({ type: 'info', title: 'Rascunho salvo', message: draft.subject });
     });
 
-    globalEventBus.on('tupa:attach-pending', () => {
-      PajeToast.show({
-        type: 'info',
-        title: 'Anexar arquivo',
-        message: 'A escolha de arquivos virá do Saci quando o backend existir.'
-      });
-    });
-
-    globalEventBus.on('tupa:attachment', ({ name }) => {
-      PajeToast.show({ type: 'info', title: 'Baixar anexo', message: `${name} — aguardando o backend.` });
+    globalEventBus.on('tupa:attachment', async ({ name, messageId, index }) => {
+      if (!messageId) return;
+      const url = apiUrl(`/api/apps/tribo-os--2b1492c4ae9f5710b28a4ad83d871045/messages/${encodeURIComponent(messageId)}/attachments/${index || 0}`);
+      PajeToast.show({ type: 'info', title: 'Baixando anexo', message: name || 'arquivo' });
+      try {
+        const res = await fetch(url, { credentials: 'include' });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = name || 'anexo';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      } catch (err) {
+        PajeToast.show({ type: 'error', title: 'Erro ao baixar anexo', message: err.message });
+      }
     });
   }
 

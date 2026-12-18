@@ -29,10 +29,8 @@ export class TupaToolbar extends PajeElement {
     this.innerHTML = `
       <div class="tupa-titlebar">
         <div class="tupa-brand">
-          <tupa-mark size="28"></tupa-mark>
           <div class="tupa-brand-text">
-            <strong>Tupã</strong>
-            <span>Correio</span>
+            <strong>Tribo Correio</strong>
           </div>
         </div>
 

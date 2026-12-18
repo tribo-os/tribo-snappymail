@@ -75,7 +75,7 @@ tupa-toolbar { display: block; flex: 0 0 auto; }
 
 .tupa-search:focus-within {
   border-color: var(--paje-color-primary);
-  box-shadow: 0 0 0 3px rgba(230, 126, 34, 0.14);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--paje-color-primary) 28%, transparent);
 }
 
 .tupa-search input {
@@ -84,6 +84,16 @@ tupa-toolbar { display: block; flex: 0 0 auto; }
   font-size: var(--tupa-ui);
   color: var(--paje-color-text);
   background: transparent;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.tupa-search input:focus,
+.tupa-search input:focus-visible {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .tupa-search input::-webkit-search-cancel-button { display: none; }

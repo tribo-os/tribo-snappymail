@@ -13,6 +13,7 @@ import hmac
 import html as html_lib
 import imaplib
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -25,7 +26,7 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -33,6 +34,7 @@ router = APIRouter()
 DATA_DIR = Path(os.environ.get("TRIBO_MAIL_DIR", "/var/tmp/tribo-mail"))
 DB_PATH = DATA_DIR / "mail.db"
 KEY_PATH = DATA_DIR / ".secret.key"
+ATTACH_DIR = DATA_DIR / "attachments"
 
 
 def _secret_key() -> bytes:
@@ -364,12 +366,37 @@ class AccountPayload(BaseModel):
     color: str = "#3b82f6"
 
 
+class AttachmentUpload(BaseModel):
+    name: str
+    mime: str = "application/octet-stream"
+    contentBase64: str
+
+
 class SendPayload(BaseModel):
     accountId: str
     to: list[str]
     cc: list[str] = []
     subject: str
     body: str
+    attachments: list[AttachmentUpload] = []
+
+
+class MessageUpdatePayload(BaseModel):
+    ids: list[str]
+    read: bool | None = None
+    starred: bool | None = None
+    folder: str | None = None
+    labels: list[str] | None = None
+
+
+class DraftPayload(BaseModel):
+    id: str = ""
+    accountId: str
+    threadId: str = ""
+    to: list[str] = []
+    cc: list[str] = []
+    subject: str = "(sem assunto)"
+    body: str = ""
 
 
 class ImageDomainPayload(BaseModel):
@@ -841,6 +868,207 @@ def list_messages(account_id: str | None = None, folder: str | None = None):
         conn.close()
 
 
+def _safe_attach_dir(msg_id: str) -> Path:
+    safe = re.sub(r"[^a-zA-Z0-9._-]", "_", msg_id)[:120]
+    d = ATTACH_DIR / safe
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _apply_imap_mutation(acc: sqlite3.Row, rows: list[sqlite3.Row], payload: MessageUpdatePayload) -> str | None:
+    """Espelha alterações de flags (lida/estrela) e pasta (lixeira/spam/arquivo) no servidor IMAP."""
+    imap_rows = [r for r in rows if r["uid"] and r["uid"].isdigit()]
+    if not imap_rows or not acc["password"]:
+        return None
+    try:
+        pwd = _decrypt_secret(acc["password"])
+        imap = _connect_imap(acc["imap_host"], int(acc["imap_port"]), acc["imap_tls"], acc["email"], pwd)
+        try:
+            folders, _ = _discover_imap_folders(imap)
+            by_folder: dict[str, list[sqlite3.Row]] = {}
+            for r in imap_rows:
+                by_folder.setdefault(r["folder"], []).append(r)
+
+            for src_folder, items in by_folder.items():
+                src_box = folders.get(src_folder)
+                if not src_box:
+                    continue
+                typ, _ = imap.select(_quote_mbox(src_box), readonly=False)
+                if typ != "OK":
+                    continue
+                uid_set = ",".join(r["uid"] for r in items)
+                if payload.read is not None:
+                    imap.uid("store", uid_set, "+FLAGS.SILENT" if payload.read else "-FLAGS.SILENT", "(\\Seen)")
+                if payload.starred is not None:
+                    imap.uid("store", uid_set, "+FLAGS.SILENT" if payload.starred else "-FLAGS.SILENT", "(\\Flagged)")
+                if payload.folder and payload.folder != src_folder:
+                    target_box = folders.get(payload.folder)
+                    if target_box:
+                        ctyp, _ = imap.uid("copy", uid_set, _quote_mbox(target_box))
+                        if ctyp == "OK":
+                            imap.uid("store", uid_set, "+FLAGS.SILENT", "(\\Deleted)")
+                            imap.expunge()
+                    elif payload.folder == "archive" and "gmail" in (acc["imap_host"] or "").lower() and src_folder == "inbox":
+                        # No Gmail, arquivar da INBOX remove da INBOX mantendo em Todos os e-mails
+                        imap.uid("store", uid_set, "+FLAGS.SILENT", "(\\Deleted)")
+                        imap.expunge()
+        finally:
+            try:
+                imap.logout()
+            except Exception:
+                pass
+        return None
+    except Exception as exc:
+        return str(exc)
+
+
+@router.post("/messages/update")
+def update_messages(payload: MessageUpdatePayload):
+    if not payload.ids:
+        return {"ok": True, "updated": 0}
+    conn = _db()
+    try:
+        placeholders = ",".join("?" for _ in payload.ids)
+        rows = conn.execute(f"SELECT * FROM messages WHERE id IN ({placeholders})", payload.ids).fetchall()
+        if not rows:
+            return {"ok": True, "updated": 0}
+
+        sets: list[str] = []
+        args: list[Any] = []
+        if payload.read is not None:
+            sets.append("read = ?")
+            args.append(int(payload.read))
+        if payload.starred is not None:
+            sets.append("starred = ?")
+            args.append(int(payload.starred))
+        if payload.folder is not None:
+            sets.append("folder = ?")
+            args.append(payload.folder)
+        if payload.labels is not None:
+            sets.append("labels_json = ?")
+            args.append(json.dumps(payload.labels))
+
+        if sets:
+            conn.execute(f"UPDATE messages SET {', '.join(sets)} WHERE id IN ({placeholders})", args + payload.ids)
+            conn.commit()
+
+        # Espelha no IMAP por conta (best-effort sem perder persistência local)
+        warnings: list[str] = []
+        by_acc: dict[str, list[sqlite3.Row]] = {}
+        for r in rows:
+            by_acc.setdefault(r["account_id"], []).append(r)
+        for acc_id, acc_rows in by_acc.items():
+            acc = conn.execute("SELECT * FROM accounts WHERE id = ?", (acc_id,)).fetchone()
+            if acc:
+                warn = _apply_imap_mutation(acc, acc_rows, payload)
+                if warn:
+                    warnings.append(warn)
+
+        return {"ok": True, "updated": len(rows), "imapWarnings": warnings}
+    finally:
+        conn.close()
+
+
+@router.post("/drafts")
+def save_draft(payload: DraftPayload):
+    conn = _db()
+    try:
+        acc = conn.execute("SELECT * FROM accounts WHERE id = ?", (payload.accountId,)).fetchone()
+        if not acc:
+            raise HTTPException(404, "Conta não encontrada.")
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        mid = payload.id or f"draft-{uuid.uuid4().hex[:10]}"
+        tid = payload.threadId or mid
+        to_json = json.dumps([{"name": x.split("@")[0], "email": x} for x in payload.to if x])
+        cc_json = json.dumps([{"name": x.split("@")[0], "email": x} for x in payload.cc if x])
+        preview = " ".join(payload.body.split())[:140]
+        conn.execute("""
+            INSERT INTO messages (id, account_id, folder, uid, thread_id, from_name, from_email, to_json, cc_json, subject, date, preview, body, body_html, read, starred, labels_json, attachments_json)
+            VALUES (?, ?, 'drafts', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 1, 0, '[]', '[]')
+            ON CONFLICT(id) DO UPDATE SET
+                to_json=excluded.to_json, cc_json=excluded.cc_json,
+                subject=excluded.subject, date=excluded.date,
+                preview=excluded.preview, body=excluded.body
+        """, (mid, acc["id"], mid, tid, acc["name"], acc["email"], to_json, cc_json, payload.subject or "(sem assunto)", now, preview, payload.body))
+        conn.commit()
+        return {"ok": True, "id": mid}
+    finally:
+        conn.close()
+
+
+@router.get("/messages/{message_id}/attachments/{index}")
+def download_attachment(message_id: str, index: int):
+    if index < 0:
+        raise HTTPException(400, "Índice de anexo inválido.")
+    conn = _db()
+    try:
+        row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Mensagem não encontrada.")
+        attachments = json.loads(row["attachments_json"] or "[]")
+        if index >= len(attachments):
+            raise HTTPException(404, "Anexo não encontrado.")
+        meta = attachments[index]
+        filename = str(meta.get("name") or f"anexo-{index}")
+        mime = str(meta.get("mime") or mimetypes.guess_type(filename)[0] or "application/octet-stream")
+        safe_name = re.sub(r'["\r\n\\]', "_", filename)
+
+        cache_file = _safe_attach_dir(message_id) / f"{index}.bin"
+        if cache_file.is_file():
+            return Response(
+                content=cache_file.read_bytes(),
+                media_type=mime,
+                headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+            )
+
+        uid = row["uid"]
+        if not uid or not uid.isdigit():
+            raise HTTPException(404, "Conteúdo do anexo não disponível em cache local.")
+
+        acc = conn.execute("SELECT * FROM accounts WHERE id = ?", (row["account_id"],)).fetchone()
+        if not acc or not acc["password"]:
+            raise HTTPException(400, "Conta sem credenciais para baixar o anexo via IMAP.")
+
+        pwd = _decrypt_secret(acc["password"])
+        imap = _connect_imap(acc["imap_host"], int(acc["imap_port"]), acc["imap_tls"], acc["email"], pwd)
+        try:
+            folders, _ = _discover_imap_folders(imap)
+            remote_box = folders.get(row["folder"], "INBOX")
+            typ, _ = imap.select(_quote_mbox(remote_box), readonly=True)
+            if typ != "OK":
+                raise HTTPException(404, f"Pasta remota '{remote_box}' indisponível.")
+            ftyp, fdata = imap.uid("fetch", uid.encode("ascii"), "(RFC822)")
+            if ftyp != "OK" or not fdata or not isinstance(fdata[0], tuple):
+                raise HTTPException(404, "Mensagem não encontrada no servidor IMAP.")
+            parsed = email.message_from_bytes(fdata[0][1])
+            found_idx = 0
+            for part in parsed.walk():
+                ctype = (part.get_content_type() or "").lower()
+                disp = str(part.get("Content-Disposition") or "").lower()
+                cid = str(part.get("Content-ID") or "").strip().strip("<>")
+                fname = part.get_filename()
+                if cid and ctype in {"image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"} and not fname:
+                    continue
+                if fname or "attachment" in disp:
+                    if found_idx == index:
+                        payload_bytes = part.get_payload(decode=True) or b""
+                        cache_file.write_bytes(payload_bytes)
+                        return Response(
+                            content=payload_bytes,
+                            media_type=ctype or mime,
+                            headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+                        )
+                    found_idx += 1
+            raise HTTPException(404, "Anexo não localizado na mensagem IMAP.")
+        finally:
+            try:
+                imap.logout()
+            except Exception:
+                pass
+    finally:
+        conn.close()
+
+
 @router.post("/send")
 def send_email(payload: SendPayload):
     conn = _db()
@@ -859,6 +1087,23 @@ def send_email(payload: SendPayload):
         msg["Subject"] = payload.subject
         msg.set_content(payload.body)
 
+        decoded_attachments: list[tuple[str, str, bytes]] = []
+        total_bytes = 0
+        for att in payload.attachments:
+            try:
+                raw = base64.b64decode(att.contentBase64, validate=False)
+            except Exception:
+                raise HTTPException(400, f"Anexo inválido: {att.name}")
+            total_bytes += len(raw)
+            if total_bytes > 15 * 1024 * 1024:
+                raise HTTPException(413, "Tamanho total dos anexos excede o limite de 15 MB.")
+            mime = att.mime or mimetypes.guess_type(att.name)[0] or "application/octet-stream"
+            maintype, _, subtype = mime.partition("/")
+            if not subtype:
+                maintype, subtype = "application", "octet-stream"
+            msg.add_attachment(raw, maintype=maintype, subtype=subtype, filename=att.name)
+            decoded_attachments.append((att.name, f"{maintype}/{subtype}", raw))
+
         smtp = _connect_smtp(acc["smtp_host"], int(acc["smtp_port"]), acc["smtp_tls"], acc["email"], pwd)
         try:
             smtp.send_message(msg)
@@ -867,14 +1112,22 @@ def send_email(payload: SendPayload):
 
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         mid = f"sent-{uuid.uuid4().hex[:10]}"
+        saved_meta: list[dict[str, Any]] = []
+        if decoded_attachments:
+            adir = _safe_attach_dir(mid)
+            for idx, (name, mime, raw) in enumerate(decoded_attachments):
+                (adir / f"{idx}.bin").write_bytes(raw)
+                saved_meta.append({"name": name, "size": len(raw), "mime": mime})
+
         conn.execute("""
-            INSERT INTO messages (id, account_id, folder, uid, thread_id, from_name, from_email, to_json, cc_json, subject, date, preview, body, read, starred, labels_json, attachments_json)
-            VALUES (?, ?, 'sent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, '[]', '[]')
+            INSERT INTO messages (id, account_id, folder, uid, thread_id, from_name, from_email, to_json, cc_json, subject, date, preview, body, body_html, read, starred, labels_json, attachments_json)
+            VALUES (?, ?, 'sent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 1, 0, '[]', ?)
         """, (
             mid, acc["id"], mid, mid, acc["name"], acc["email"],
             json.dumps([{"name": x, "email": x} for x in payload.to]),
             json.dumps([{"name": x, "email": x} for x in payload.cc]),
             payload.subject, now, " ".join(payload.body.split())[:140], payload.body,
+            json.dumps(saved_meta),
         ))
         conn.commit()
         return {"ok": True, "id": mid}

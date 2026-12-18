@@ -132,3 +132,52 @@ select.tupa-input {
   background-color: var(--paje-color-primary-dark);
   box-shadow: var(--paje-shadow-glow);
 }
+
+.tupa-compose-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--paje-color-border-subtle);
+  background: var(--tupa-sunken);
+}
+
+.tupa-compose-att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  padding: 4px 8px;
+  border-radius: var(--paje-radius-sm);
+  border: 1px solid var(--paje-color-border);
+  background: var(--tupa-chrome);
+  font-size: 12px;
+  color: var(--paje-color-text);
+}
+
+.tupa-compose-att-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tupa-compose-att-size {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--paje-color-text-muted);
+}
+
+.tupa-compose-att-rm {
+  flex: 0 0 auto;
+  border: none;
+  background: transparent;
+  color: var(--paje-color-text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.tupa-compose-att-rm:hover {
+  color: var(--paje-color-danger);
+}

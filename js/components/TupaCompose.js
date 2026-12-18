@@ -5,9 +5,10 @@
 
 import { PajeElement } from '/paje-ui/js/core/PajeElement.js';
 import { globalEventBus } from '/paje-ui/js/core/EventBus.js';
+import { PajeToast } from '/paje-ui/js/components/PajeToast.js';
 import { escapeHtml } from '/paje-ui/js/core/format.js';
 import { mailStore } from '../services/MailStore.js';
-import { formatMailDateFull, plainBody } from '../services/MailFormat.js';
+import { formatMailDateFull, plainBody, formatSize } from '../services/MailFormat.js';
 
 export class TupaCompose extends PajeElement {
   /**
@@ -26,6 +27,8 @@ export class TupaCompose extends PajeElement {
     super();
     this.options = {};
     this.accounts = [];
+    /** @type {Array<{name: string, size: number, mime: string, contentBase64: string}>} */
+    this.attachments = [];
   }
 
   connectedCallback() {
@@ -131,6 +134,9 @@ export class TupaCompose extends PajeElement {
 
         <textarea id="tupa-body" class="tupa-compose-body" placeholder="Escreva sua mensagem…">${escapeHtml(values.body)}</textarea>
 
+        <div class="tupa-compose-attachments" id="tupa-compose-attachments" hidden></div>
+        <input type="file" id="tupa-attach-input" multiple hidden />
+
         <footer class="tupa-compose-foot">
           <button type="button" class="tupa-send-btn" id="tupa-send">
             <paje-symbol name="send" size="15"></paje-symbol>
@@ -171,8 +177,56 @@ export class TupaCompose extends PajeElement {
       to: this.parseRecipients(this.querySelector('#tupa-to').value),
       cc: this.parseRecipients(this.querySelector('#tupa-cc').value),
       subject: this.querySelector('#tupa-subject').value.trim() || '(sem assunto)',
-      body: this.querySelector('#tupa-body').value
+      body: this.querySelector('#tupa-body').value,
+      attachments: this.attachments
     };
+  }
+
+  renderAttachments() {
+    const host = this.querySelector('#tupa-compose-attachments');
+    if (!host) return;
+    if (!this.attachments.length) {
+      host.hidden = true;
+      host.innerHTML = '';
+      return;
+    }
+    host.hidden = false;
+    host.innerHTML = this.attachments.map((att, idx) => `
+      <span class="tupa-compose-att-chip">
+        <paje-symbol name="package" size="13"></paje-symbol>
+        <span class="tupa-compose-att-name">${escapeHtml(att.name)}</span>
+        <span class="tupa-compose-att-size">${formatSize(att.size)}</span>
+        <button type="button" class="tupa-compose-att-rm" data-rm-att="${idx}" title="Remover anexo">×</button>
+      </span>
+    `).join('');
+  }
+
+  async addFiles(fileList) {
+    const MAX_TOTAL = 15 * 1024 * 1024;
+    let currentTotal = this.attachments.reduce((sum, a) => sum + a.size, 0);
+    for (const file of [...fileList]) {
+      if (currentTotal + file.size > MAX_TOTAL) {
+        PajeToast.show({ type: 'error', title: 'Limite de anexos', message: 'O total de anexos não pode exceder 15 MB.' });
+        break;
+      }
+      const b64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          resolve(result.includes(',') ? result.split(',')[1] : result);
+        };
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      this.attachments.push({
+        name: file.name,
+        size: file.size,
+        mime: file.type || 'application/octet-stream',
+        contentBase64: b64
+      });
+      currentTotal += file.size;
+    }
+    this.renderAttachments();
   }
 
   setupEvents() {
@@ -211,9 +265,30 @@ export class TupaCompose extends PajeElement {
       if (!field.hidden) this.querySelector('#tupa-cc').focus();
     });
 
+    const attachInput = this.querySelector('#tupa-attach-input');
     this.listen(this.querySelector('#tupa-attach'), 'click', () => {
-      globalEventBus.emit('tupa:attach-pending');
+      attachInput?.click();
     });
+    if (attachInput) {
+      this.listen(attachInput, 'change', async () => {
+        if (attachInput.files?.length) {
+          await this.addFiles(attachInput.files);
+          attachInput.value = '';
+        }
+      });
+    }
+    const attHost = this.querySelector('#tupa-compose-attachments');
+    if (attHost) {
+      this.listen(attHost, 'click', (event) => {
+        const rm = event.target.closest('[data-rm-att]');
+        if (!rm) return;
+        const idx = Number(rm.dataset.rmAtt);
+        if (!Number.isNaN(idx)) {
+          this.attachments.splice(idx, 1);
+          this.renderAttachments();
+        }
+      });
+    }
 
     requestAnimationFrame(() => {
       const target = this.values.to ? this.querySelector('#tupa-body') : this.querySelector('#tupa-to');
