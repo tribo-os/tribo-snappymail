@@ -1,7 +1,6 @@
 {
-  "nome": "Tribo Mail (SnappyMail)",
-  "versao": "1.0.0",
+  "nome": "Tribo Mail",
+  "tipo": "Comunicação",
   "categoria": "Internet",
-  "descricao": "Cliente web corporativo estilo Outlook/Gmail para e-mails IMAP/SMTP baseado no SnappyMail.",
-  "licenca": "AGPL-3.0"
+  "descricao": "Cliente de e-mail nativo do Tribo OS com espelhamento IMAP/SMTP e armazenamento local SQLite (sem PHP)."
 }
