@@ -4,12 +4,16 @@ Montado automaticamente em /api/apps/tribo-os--2b1492c4ae9f5710b28a4ad83d871045/
 """
 from __future__ import annotations
 
+import base64
 import email
 import email.header
 import email.utils
+import hashlib
+import hmac
 import imaplib
 import json
 import os
+import secrets
 import smtplib
 import sqlite3
 import ssl
@@ -26,6 +30,64 @@ router = APIRouter()
 
 DATA_DIR = Path(os.environ.get("TRIBO_MAIL_DIR", "/var/tmp/tribo-mail"))
 DB_PATH = DATA_DIR / "mail.db"
+KEY_PATH = DATA_DIR / ".secret.key"
+
+
+def _secret_key() -> bytes:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(DATA_DIR, 0o700)
+    except OSError:
+        pass
+    if KEY_PATH.is_file():
+        return KEY_PATH.read_bytes()
+    key = secrets.token_bytes(32)
+    fd = os.open(str(KEY_PATH), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, key)
+    finally:
+        os.close(fd)
+    return key
+
+
+def _keystream(key: bytes, nonce: bytes, length: int) -> bytes:
+    out = bytearray()
+    counter = 0
+    while len(out) < length:
+        out.extend(hashlib.sha256(key + nonce + counter.to_bytes(4, "big")).digest())
+        counter += 1
+    return bytes(out[:length])
+
+
+def _encrypt_secret(plaintext: str) -> str:
+    if not plaintext:
+        return ""
+    if plaintext.startswith("enc:v1:"):
+        return plaintext
+    key = _secret_key()
+    nonce = secrets.token_bytes(16)
+    raw = plaintext.encode("utf-8")
+    stream = _keystream(key, nonce, len(raw))
+    ct = bytes(a ^ b for a, b in zip(raw, stream))
+    mac = hmac.new(key, nonce + ct, hashlib.sha256).digest()
+    token = base64.urlsafe_b64encode(nonce + mac + ct).decode("ascii")
+    return f"enc:v1:{token}"
+
+
+def _decrypt_secret(stored: str | None) -> str:
+    if not stored:
+        return ""
+    if not stored.startswith("enc:v1:"):
+        # Legacy plaintext fallback (will be re-encrypted on next save)
+        return stored
+    key = _secret_key()
+    blob = base64.urlsafe_b64decode(stored[7:].encode("ascii"))
+    nonce, mac, ct = blob[:16], blob[16:48], blob[48:]
+    expected = hmac.new(key, nonce + ct, hashlib.sha256).digest()
+    if not hmac.compare_digest(mac, expected):
+        raise ValueError("Falha de integridade ao descriptografar credencial.")
+    stream = _keystream(key, nonce, len(ct))
+    return bytes(a ^ b for a, b in zip(ct, stream)).decode("utf-8")
 
 
 def _db() -> sqlite3.Connection:
@@ -217,7 +279,8 @@ def save_account(payload: AccountPayload):
         if not existing:
             existing = conn.execute("SELECT * FROM accounts WHERE email = ?", (email_addr,)).fetchone()
         acc_id = existing["id"] if existing else (payload.id or f"acc-{uuid.uuid4().hex[:10]}")
-        password = payload.password if payload.password else (existing["password"] if existing else "")
+        raw_pw = payload.password if payload.password else (_decrypt_secret(existing["password"]) if existing else "")
+        password = _encrypt_secret(raw_pw) if raw_pw else ""
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         if existing:
             conn.execute("""
@@ -265,12 +328,16 @@ def delete_account(account_id: str):
 @router.post("/accounts/test")
 def test_account(payload: AccountPayload):
     pwd = payload.password
-    if not pwd and payload.id:
+    if not pwd:
         conn = _db()
         try:
-            row = conn.execute("SELECT password FROM accounts WHERE id = ?", (payload.id,)).fetchone()
-            if row:
-                pwd = row["password"]
+            row = None
+            if payload.id:
+                row = conn.execute("SELECT password FROM accounts WHERE id = ?", (payload.id,)).fetchone()
+            if not row and payload.email:
+                row = conn.execute("SELECT password FROM accounts WHERE email = ?", (payload.email.strip().lower(),)).fetchone()
+            if row and row["password"]:
+                pwd = _decrypt_secret(row["password"])
         finally:
             conn.close()
     if not pwd:
@@ -303,9 +370,10 @@ def sync_account(account_id: str, limit: int = 25):
             raise HTTPException(404, "Conta não encontrada.")
         if not acc["password"]:
             raise HTTPException(400, "Conta sem senha salva. Edite a conta e informe a senha.")
+        pwd = _decrypt_secret(acc["password"])
 
         synced = 0
-        imap = _connect_imap(acc["imap_host"], int(acc["imap_port"]), acc["imap_tls"], acc["email"], acc["password"])
+        imap = _connect_imap(acc["imap_host"], int(acc["imap_port"]), acc["imap_tls"], acc["email"], pwd)
         try:
             typ, _ = imap.select("INBOX", readonly=True)
             if typ != "OK":
@@ -417,6 +485,7 @@ def send_email(payload: SendPayload):
             raise HTTPException(404, "Conta não encontrada.")
         if not acc["password"]:
             raise HTTPException(400, "Conta sem senha salva.")
+        pwd = _decrypt_secret(acc["password"])
         msg = EmailMessage()
         msg["From"] = f'{acc["name"]} <{acc["email"]}>'
         msg["To"] = ", ".join(payload.to)
@@ -425,7 +494,7 @@ def send_email(payload: SendPayload):
         msg["Subject"] = payload.subject
         msg.set_content(payload.body)
 
-        smtp = _connect_smtp(acc["smtp_host"], int(acc["smtp_port"]), acc["smtp_tls"], acc["email"], acc["password"])
+        smtp = _connect_smtp(acc["smtp_host"], int(acc["smtp_port"]), acc["smtp_tls"], acc["email"], pwd)
         try:
             smtp.send_message(msg)
         finally:
