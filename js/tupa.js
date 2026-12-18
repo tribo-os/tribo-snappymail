@@ -35,7 +35,31 @@ export class TupaApp {
     this.applyLayout();
     mailStore.refreshFromBackend().then(ok => {
       if (ok) globalEventBus.emit('tupa:mail-changed');
+      this.startAutoSync();
     });
+  }
+
+  startAutoSync() {
+    if (this._autoSyncTimer) return;
+    const runQuick = async (notify = true) => {
+      try {
+        const res = await mailStore.syncInboxQuick();
+        if (res.synced > 0) {
+          globalEventBus.emit('tupa:mail-changed', { silent: true });
+          if (notify) {
+            PajeToast.show({
+              type: 'info',
+              title: 'Novos e-mails',
+              message: `${pluralize(res.synced, 'nova mensagem', 'novas mensagens')} na Caixa de Entrada.`
+            });
+          }
+        }
+      } catch {
+        // silencioso em background
+      }
+    };
+    setTimeout(() => runQuick(false), 3000);
+    this._autoSyncTimer = setInterval(() => runQuick(true), 60000);
   }
 
   /* ------------------------------ composição ------------------------------ */
@@ -55,6 +79,12 @@ export class TupaApp {
         title: 'Mensagem enviada',
         message: `Para ${message.to.map(person => person.email).join(', ')}`
       });
+      setTimeout(async () => {
+        try {
+          const res = await mailStore.syncInboxQuick();
+          if (res.synced > 0) globalEventBus.emit('tupa:mail-changed', { silent: true });
+        } catch {}
+      }, 6000);
     });
 
     globalEventBus.on('tupa:save-draft', async (draft) => {

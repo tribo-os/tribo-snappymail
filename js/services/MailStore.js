@@ -659,10 +659,37 @@ export class MailStore {
     }
   }
 
-  async syncAllAccounts() {
+  async syncInboxQuick() {
+    if (this._syncInFlight) return { synced: 0, accounts: 0, skipped: true };
     const accounts = await this.accounts();
     const real = accounts.filter(a => String(a.id).startsWith('acc-'));
     if (!real.length) return { synced: 0, accounts: 0 };
+    this._syncInFlight = true;
+    let total = 0;
+    try {
+      for (const acc of real) {
+        const res = await fetch(`${APP_API()}/accounts/${encodeURIComponent(acc.id)}/sync?folder=inbox&limit=25`, {
+          method: 'POST',
+          credentials: 'include',
+        });
+        if (res.ok) {
+          const out = await res.json().catch(() => ({}));
+          total += Number(out.synced || 0);
+        }
+      }
+      if (total > 0) await this.refreshFromBackend();
+      return { synced: total, accounts: real.length };
+    } finally {
+      this._syncInFlight = false;
+    }
+  }
+
+  async syncAllAccounts() {
+    if (this._syncInFlight) return { synced: 0, accounts: 0, skipped: true };
+    const accounts = await this.accounts();
+    const real = accounts.filter(a => String(a.id).startsWith('acc-'));
+    if (!real.length) return { synced: 0, accounts: 0 };
+    this._syncInFlight = true;
     const folders = [
       { key: 'inbox', limit: 25 },
       { key: 'sent', limit: 15 },
@@ -671,20 +698,24 @@ export class MailStore {
       { key: 'trash', limit: 15 },
     ];
     let total = 0;
-    for (const acc of real) {
-      for (const f of folders) {
-        const res = await fetch(`${APP_API()}/accounts/${encodeURIComponent(acc.id)}/sync?folder=${f.key}&limit=${f.limit}`, {
-          method: 'POST',
-          credentials: 'include',
-        });
-        if (res.ok) {
-          const out = await res.json().catch(() => ({}));
-          total += out.synced || 0;
+    try {
+      for (const acc of real) {
+        for (const f of folders) {
+          const res = await fetch(`${APP_API()}/accounts/${encodeURIComponent(acc.id)}/sync?folder=${f.key}&limit=${f.limit}`, {
+            method: 'POST',
+            credentials: 'include',
+          });
+          if (res.ok) {
+            const out = await res.json().catch(() => ({}));
+            total += Number(out.synced || 0);
+          }
         }
       }
+      await this.refreshFromBackend();
+      return { synced: total, accounts: real.length };
+    } finally {
+      this._syncInFlight = false;
     }
-    await this.refreshFromBackend();
-    return { synced: total, accounts: real.length };
   }
 }
 
