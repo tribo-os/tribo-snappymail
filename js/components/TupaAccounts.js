@@ -10,11 +10,39 @@ import { mailStore } from '../services/MailStore.js';
 const APP_API = () => apiUrl('/api/apps/tribo-os--2b1492c4ae9f5710b28a4ad83d871045');
 
 const PRESETS = {
-  gmail:   { imapHost: 'imap.gmail.com',        imapPort: 993, imapTls: 'ssl',      smtpHost: 'smtp.gmail.com',        smtpPort: 587, smtpTls: 'starttls' },
-  outlook: { imapHost: 'outlook.office365.com', imapPort: 993, imapTls: 'ssl',      smtpHost: 'smtp.office365.com',    smtpPort: 587, smtpTls: 'starttls' },
-  icloud:  { imapHost: 'imap.mail.me.com',      imapPort: 993, imapTls: 'ssl',      smtpHost: 'smtp.mail.me.com',      smtpPort: 587, smtpTls: 'starttls' },
-  yahoo:   { imapHost: 'imap.mail.yahoo.com',   imapPort: 993, imapTls: 'ssl',      smtpHost: 'smtp.mail.yahoo.com',   smtpPort: 465, smtpTls: 'ssl' },
-  custom:  { imapHost: '',                      imapPort: 993, imapTls: 'ssl',      smtpHost: '',                      smtpPort: 587, smtpTls: 'starttls' },
+  gmail:   {
+    imapHost: 'imap.gmail.com',        imapPort: 993, imapTls: 'ssl',
+    smtpHost: 'smtp.gmail.com',        smtpPort: 587, smtpTls: 'starttls',
+    helpText: 'O Gmail não aceita a senha normal no IMAP/SMTP. Crie uma Senha de App (16 letras) na sua Conta Google:',
+    helpLabel: 'Gerar Senha de App do Google',
+    helpUrl: 'https://myaccount.google.com/apppasswords',
+  },
+  outlook: {
+    imapHost: 'outlook.office365.com', imapPort: 993, imapTls: 'ssl',
+    smtpHost: 'smtp.office365.com',    smtpPort: 587, smtpTls: 'starttls',
+    helpText: 'Contas Microsoft (Hotmail/Outlook) com verificação em duas etapas exigem uma Senha de Aplicativo:',
+    helpLabel: 'Abrir Segurança da Conta Microsoft',
+    helpUrl: 'https://account.live.com/proofs/manage/additional',
+  },
+  icloud:  {
+    imapHost: 'imap.mail.me.com',      imapPort: 993, imapTls: 'ssl',
+    smtpHost: 'smtp.mail.me.com',      smtpPort: 587, smtpTls: 'starttls',
+    helpText: 'O iCloud Mail exige uma senha específica de aplicativo:',
+    helpLabel: 'Gerar Senha de App no iCloud',
+    helpUrl: 'https://appleid.apple.com/account/manage',
+  },
+  yahoo:   {
+    imapHost: 'imap.mail.yahoo.com',   imapPort: 993, imapTls: 'ssl',
+    smtpHost: 'smtp.mail.yahoo.com',   smtpPort: 465, smtpTls: 'ssl',
+    helpText: 'O Yahoo Mail exige uma Senha de Aplicativo para conexão IMAP/SMTP:',
+    helpLabel: 'Gerar Senha de App no Yahoo',
+    helpUrl: 'https://login.yahoo.com/account/security/app-passwords',
+  },
+  custom:  {
+    imapHost: '',                      imapPort: 993, imapTls: 'ssl',
+    smtpHost: '',                      smtpPort: 587, smtpTls: 'starttls',
+    helpText: '', helpLabel: '', helpUrl: '',
+  },
 };
 
 async function apiJson(path, opts = {}) {
@@ -77,6 +105,10 @@ export class TupaAccounts {
               <label><span>Endereço de e-mail</span><input id="tupa-acc-email" type="email" class="paje-input" required placeholder="voce@gmail.com"></label>
             </div>
             <label><span>Senha ou Senha de Aplicativo</span><input id="tupa-acc-pass" type="password" autocomplete="new-password" class="paje-input" placeholder="Para Gmail/Hotmail utilize Senha de App (deixe vazio para manter a atual)"></label>
+            <div id="tupa-acc-help" class="tupa-acc-help" hidden>
+              <span id="tupa-acc-help-text"></span>
+              <a id="tupa-acc-help-link" href="#" target="_blank" rel="noopener noreferrer"></a>
+            </div>
             <fieldset class="tupa-acc-box">
               <legend>Recebimento (IMAP — Espelho)</legend>
               <div class="tupa-acc-grid-3">
@@ -134,6 +166,16 @@ export class TupaAccounts {
       if (p.smtpHost) $('tupa-smtp-host').value = p.smtpHost;
       $('tupa-smtp-port').value = p.smtpPort;
       $('tupa-smtp-tls').value = p.smtpTls;
+      const helpBox = $('tupa-acc-help');
+      if (p.helpUrl) {
+        helpBox.hidden = false;
+        $('tupa-acc-help-text').textContent = p.helpText;
+        const link = $('tupa-acc-help-link');
+        link.href = p.helpUrl;
+        link.textContent = `${p.helpLabel} (${p.helpUrl})`;
+      } else {
+        helpBox.hidden = true;
+      }
     };
 
     const readPayload = () => ({
