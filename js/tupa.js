@@ -33,6 +33,9 @@ export class TupaApp {
 
     this.applyTheme();
     this.applyLayout();
+    mailStore.refreshFromBackend().then(ok => {
+      if (ok) globalEventBus.emit('tupa:mail-changed');
+    });
   }
 
   /* ------------------------------ composição ------------------------------ */

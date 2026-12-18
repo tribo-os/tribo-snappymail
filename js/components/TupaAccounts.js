@@ -1,10 +1,13 @@
 /**
- * Tupã / Tribo Mail — Painel inline de Contas IMAP/SMTP dentro de .tupa-panes
- * (largura fluida total, sem modal apertado).
+ * Tupã / Tribo Mail — Painel inline de Contas IMAP/SMTP conectado ao backend FastAPI + SQLite.
  */
 import { globalEventBus } from '/paje-ui/js/core/EventBus.js';
 import { PajeToast } from '/paje-ui/js/components/PajeToast.js';
 import { escapeHtml } from '/paje-ui/js/core/format.js';
+import { apiUrl } from '/paje-ui/js/core/TriboOrigin.js';
+import { mailStore } from '../services/MailStore.js';
+
+const APP_API = () => apiUrl('/api/apps/tribo-os--2b1492c4ae9f5710b28a4ad83d871045');
 
 const PRESETS = {
   gmail:   { imapHost: 'imap.gmail.com',        imapPort: 993, imapTls: 'ssl',      smtpHost: 'smtp.gmail.com',        smtpPort: 587, smtpTls: 'starttls' },
@@ -14,14 +17,15 @@ const PRESETS = {
   custom:  { imapHost: '',                      imapPort: 993, imapTls: 'ssl',      smtpHost: '',                      smtpPort: 587, smtpTls: 'starttls' },
 };
 
-const STORAGE_KEY = 'tribo.mail.accounts.v1';
-
-function loadSavedAccounts() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; }
-}
-
-function saveAccountsList(list) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); } catch {}
+async function apiJson(path, opts = {}) {
+  const res = await fetch(`${APP_API()}${path}`, {
+    credentials: 'include',
+    cache: 'no-store',
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  return data;
 }
 
 export class TupaAccounts {
@@ -33,7 +37,7 @@ export class TupaAccounts {
     panes.classList.remove('is-accounts-open');
   }
 
-  static open() {
+  static async open() {
     const panes = document.querySelector('.tupa-panes');
     if (!panes) return;
 
@@ -49,7 +53,7 @@ export class TupaAccounts {
             <button type="button" class="paje-btn paje-btn-sm" data-close-acc>← Voltar aos e-mails</button>
             <div>
               <h3>Contas de E-mail (IMAP / SMTP)</h3>
-              <small>Espelhamento IMAP em SQLite local — zero PHP, credenciais mantidas apenas nesta máquina.</small>
+              <small>Espelhamento IMAP em SQLite local — zero PHP, credenciais salvas apenas nesta máquina.</small>
             </div>
           </div>
           <button type="button" id="tupa-acc-new" class="paje-btn paje-btn-primary paje-btn-sm">+ Nova conta</button>
@@ -72,7 +76,7 @@ export class TupaAccounts {
               <label><span>Nome de exibição</span><input id="tupa-acc-name" class="paje-input" required placeholder="Gleison"></label>
               <label><span>Endereço de e-mail</span><input id="tupa-acc-email" type="email" class="paje-input" required placeholder="voce@gmail.com"></label>
             </div>
-            <label><span>Senha ou Senha de Aplicativo</span><input id="tupa-acc-pass" type="password" autocomplete="new-password" class="paje-input" placeholder="Para Gmail/Hotmail utilize Senha de App"></label>
+            <label><span>Senha ou Senha de Aplicativo</span><input id="tupa-acc-pass" type="password" autocomplete="new-password" class="paje-input" placeholder="Para Gmail/Hotmail utilize Senha de App (deixe vazio para manter a atual)"></label>
             <fieldset class="tupa-acc-box">
               <legend>Recebimento (IMAP — Espelho)</legend>
               <div class="tupa-acc-grid-3">
@@ -106,7 +110,8 @@ export class TupaAccounts {
             <div id="tupa-acc-status" class="tupa-acc-status" role="status"></div>
             <footer class="tupa-acc-foot">
               <button type="button" id="tupa-acc-test" class="paje-btn paje-btn-sm">Testar conexão</button>
-              <button type="button" id="tupa-acc-del" class="paje-btn paje-btn-sm" hidden>Remover conta</button>
+              <button type="button" id="tupa-acc-sync" class="paje-btn paje-btn-sm" hidden>Sincronizar IMAP</button>
+              <button type="button" id="tupa-acc-del" class="paje-btn paje-btn-sm" hidden>Remover</button>
               <span style="flex:1"></span>
               <button type="submit" class="paje-btn paje-btn-primary paje-btn-sm">Salvar conta</button>
             </footer>
@@ -118,6 +123,8 @@ export class TupaAccounts {
     }
 
     const $ = id => view.querySelector('#' + id);
+    let accountsCache = [];
+
     const applyPreset = key => {
       const p = PRESETS[key] || PRESETS.custom;
       view.querySelectorAll('.tupa-acc-preset').forEach(b => b.classList.toggle('is-active', b.dataset.preset === key));
@@ -128,6 +135,21 @@ export class TupaAccounts {
       $('tupa-smtp-port').value = p.smtpPort;
       $('tupa-smtp-tls').value = p.smtpTls;
     };
+
+    const readPayload = () => ({
+      id: $('tupa-acc-id').value.trim(),
+      name: $('tupa-acc-name').value.trim(),
+      email: $('tupa-acc-email').value.trim(),
+      password: $('tupa-acc-pass').value,
+      provider: view.querySelector('.tupa-acc-preset.is-active')?.dataset.preset || 'custom',
+      imapHost: $('tupa-imap-host').value.trim(),
+      imapPort: Number($('tupa-imap-port').value) || 993,
+      imapTls: $('tupa-imap-tls').value,
+      smtpHost: $('tupa-smtp-host').value.trim(),
+      smtpPort: Number($('tupa-smtp-port').value) || 587,
+      smtpTls: $('tupa-smtp-tls').value,
+      mirrorOnly: $('tupa-acc-mirror').checked,
+    });
 
     const fillForm = acc => {
       $('tupa-acc-id').value = acc?.id || '';
@@ -143,82 +165,115 @@ export class TupaAccounts {
       if (acc?.smtpTls) $('tupa-smtp-tls').value = acc.smtpTls;
       $('tupa-acc-mirror').checked = acc ? acc.mirrorOnly !== false : true;
       $('tupa-acc-del').hidden = !acc;
-      $('tupa-acc-status').textContent = '';
+      $('tupa-acc-sync').hidden = !acc;
+      $('tupa-acc-status').textContent = acc?.hasPassword ? 'Senha salva no banco SQLite local.' : '';
     };
 
     const renderList = () => {
-      const list = loadSavedAccounts();
       const host = $('tupa-acc-saved');
-      if (!list.length) {
-        host.innerHTML = '<div class="tupa-acc-empty">Nenhuma conta cadastrada.<br>Preencha ao lado para adicionar Gmail, Hotmail ou IMAP próprio.</div>';
+      if (!accountsCache.length) {
+        host.innerHTML = '<div class="tupa-acc-empty">Nenhuma conta cadastrada no SQLite.<br>Preencha ao lado para conectar Gmail, Hotmail, iCloud, Yahoo ou IMAP próprio.</div>';
         return;
       }
-      host.innerHTML = list.map(a => `
+      host.innerHTML = accountsCache.map(a => `
         <button type="button" class="tupa-acc-card ${a.id === $('tupa-acc-id').value ? 'is-active' : ''}" data-acc="${escapeHtml(a.id)}">
           <strong>${escapeHtml(a.name)}</strong>
           <span>${escapeHtml(a.email)}</span>
-          <small>${escapeHtml(a.imapHost)}:${escapeHtml(String(a.imapPort))} · ${a.mirrorOnly !== false ? 'Espelho IMAP' : 'Padrão'}</small>
+          <small>${escapeHtml(a.imapHost)}:${escapeHtml(String(a.imapPort))} · ${a.hasPassword ? 'Pronta' : 'Sem senha'}</small>
         </button>
       `).join('');
       host.querySelectorAll('[data-acc]').forEach(btn => {
         btn.onclick = () => {
-          const found = loadSavedAccounts().find(x => x.id === btn.dataset.acc);
+          const found = accountsCache.find(x => x.id === btn.dataset.acc);
           fillForm(found);
           renderList();
         };
       });
     };
 
-    view.querySelectorAll('.tupa-acc-preset').forEach(b => { b.onclick = () => applyPreset(b.dataset.preset); });
-    $('tupa-acc-new').onclick = () => { fillForm(null); renderList(); $('tupa-acc-name').focus(); };
-    $('tupa-acc-test').onclick = () => {
-      const h = $('tupa-imap-host').value.trim();
-      const p = $('tupa-imap-port').value;
-      $('tupa-acc-status').textContent = h
-        ? `Parâmetros validados (${h}:${p}). Teste IMAP real será conectado na etapa FastAPI + SQLite.`
-        : 'Informe o servidor IMAP antes de testar.';
-    };
-    $('tupa-acc-del').onclick = () => {
-      const id = $('tupa-acc-id').value;
-      if (!id) return;
-      saveAccountsList(loadSavedAccounts().filter(x => x.id !== id));
-      fillForm(null);
-      renderList();
-      PajeToast.show({ type: 'info', title: 'Conta removida', message: 'Configuração removida localmente.' });
-      globalEventBus.emit('tupa:mail-changed');
-    };
-    $('tupa-acc-form').onsubmit = ev => {
-      ev.preventDefault();
-      const list = loadSavedAccounts();
-      const id = $('tupa-acc-id').value || ('acc-' + Date.now());
-      const preset = view.querySelector('.tupa-acc-preset.is-active')?.dataset.preset || 'custom';
-      const item = {
-        id,
-        name: $('tupa-acc-name').value.trim(),
-        email: $('tupa-acc-email').value.trim(),
-        provider: preset,
-        imapHost: $('tupa-imap-host').value.trim(),
-        imapPort: Number($('tupa-imap-port').value) || 993,
-        imapTls: $('tupa-imap-tls').value,
-        smtpHost: $('tupa-smtp-host').value.trim(),
-        smtpPort: Number($('tupa-smtp-port').value) || 587,
-        smtpTls: $('tupa-smtp-tls').value,
-        mirrorOnly: $('tupa-acc-mirror').checked,
-      };
-      const idx = list.findIndex(x => x.id === id);
-      if (idx >= 0) list[idx] = item; else list.push(item);
-      saveAccountsList(list);
-      fillForm(item);
-      renderList();
-      $('tupa-acc-status').textContent = 'Conta salva localmente.';
-      PajeToast.show({ type: 'success', title: 'Conta salva', message: item.email });
-      globalEventBus.emit('tupa:mail-changed');
+    const loadAccounts = async (selectId = null) => {
+      try {
+        const res = await apiJson('/accounts');
+        accountsCache = res.accounts || [];
+        const picked = selectId ? accountsCache.find(a => a.id === selectId) : accountsCache[0];
+        fillForm(picked || null);
+        renderList();
+      } catch (e) {
+        $('tupa-acc-status').textContent = 'Erro ao carregar contas: ' + e.message;
+      }
     };
 
-    const existing = loadSavedAccounts();
-    fillForm(existing[0] || null);
-    renderList();
+    view.querySelectorAll('.tupa-acc-preset').forEach(b => { b.onclick = () => applyPreset(b.dataset.preset); });
+    $('tupa-acc-new').onclick = () => { fillForm(null); renderList(); $('tupa-acc-name').focus(); };
+
+    $('tupa-acc-test').onclick = async () => {
+      $('tupa-acc-status').textContent = 'Testando autenticação IMAP e SMTP…';
+      try {
+        const res = await apiJson('/accounts/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(readPayload()),
+        });
+        $('tupa-acc-status').textContent = res.detail || 'Conexão validada!';
+        PajeToast.show({ type: 'success', title: 'Conexão OK', message: res.detail || 'IMAP e SMTP OK' });
+      } catch (e) {
+        $('tupa-acc-status').textContent = 'Falha: ' + e.message;
+        PajeToast.show({ type: 'error', title: 'Falha na conexão', message: e.message });
+      }
+    };
+
+    $('tupa-acc-sync').onclick = async () => {
+      const id = $('tupa-acc-id').value;
+      if (!id) return;
+      $('tupa-acc-status').textContent = 'Espelhando mensagens via IMAP…';
+      try {
+        const res = await apiJson(`/accounts/${encodeURIComponent(id)}/sync`, { method: 'POST' });
+        await mailStore.refreshFromBackend();
+        globalEventBus.emit('tupa:mail-changed');
+        $('tupa-acc-status').textContent = `Sincronizado! ${res.synced} novas mensagens espelhadas.`;
+        PajeToast.show({ type: 'success', title: 'IMAP sincronizado', message: `${res.synced} novas mensagens.` });
+      } catch (e) {
+        $('tupa-acc-status').textContent = 'Erro ao sincronizar: ' + e.message;
+        PajeToast.show({ type: 'error', title: 'Erro IMAP', message: e.message });
+      }
+    };
+
+    $('tupa-acc-del').onclick = async () => {
+      const id = $('tupa-acc-id').value;
+      if (!id) return;
+      try {
+        await apiJson(`/accounts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        await loadAccounts();
+        await mailStore.refreshFromBackend();
+        globalEventBus.emit('tupa:mail-changed');
+        PajeToast.show({ type: 'info', title: 'Conta removida', message: 'Conta removida do SQLite local.' });
+      } catch (e) {
+        $('tupa-acc-status').textContent = 'Erro ao remover: ' + e.message;
+      }
+    };
+
+    $('tupa-acc-form').onsubmit = async ev => {
+      ev.preventDefault();
+      $('tupa-acc-status').textContent = 'Salvando conta no SQLite local…';
+      try {
+        const res = await apiJson('/accounts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(readPayload()),
+        });
+        await loadAccounts(res.account?.id);
+        await mailStore.refreshFromBackend();
+        globalEventBus.emit('tupa:mail-changed');
+        $('tupa-acc-status').textContent = `Conta ${res.account?.email || ''} salva no SQLite! Clique em "Testar conexão" ou "Sincronizar IMAP".`;
+        PajeToast.show({ type: 'success', title: 'Conta salva', message: res.account?.email || '' });
+      } catch (e) {
+        $('tupa-acc-status').textContent = 'Erro ao salvar: ' + e.message;
+        PajeToast.show({ type: 'error', title: 'Erro ao salvar', message: e.message });
+      }
+    };
+
     view.hidden = false;
     panes.classList.add('is-accounts-open');
+    await loadAccounts();
   }
 }

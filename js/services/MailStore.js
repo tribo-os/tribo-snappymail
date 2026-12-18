@@ -8,6 +8,9 @@
  * falar IMAP/SMTP através do FastAPI sem que a interface mude.
  */
 
+import { apiUrl } from '/paje-ui/js/core/TriboOrigin.js';
+
+const APP_API = () => apiUrl('/api/apps/tribo-os--2b1492c4ae9f5710b28a4ad83d871045');
 const MAIL_KEY = 'tupa_mail';
 const MAIL_VERSION_KEY = 'tupa_mail_version';
 const MAIL_VERSION = '1';
@@ -569,6 +572,24 @@ export class MailStore {
     else data.messages[index] = message;
 
     this.driver.write(data);
+    if (account.id.startsWith('acc-')) {
+      const res = await fetch(`${APP_API()}/send`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accountId: account.id,
+          to: (draft.to || []).map(p => p.email || p),
+          cc: (draft.cc || []).map(p => p.email || p),
+          subject: draft.subject,
+          body: draft.body,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `SMTP HTTP ${res.status}`);
+      }
+    }
     return message;
   }
 
@@ -593,6 +614,32 @@ export class MailStore {
 
   async reset() {
     this.driver.reset();
+  }
+
+  async refreshFromBackend() {
+    try {
+      const [accRes, msgRes] = await Promise.all([
+        fetch(`${APP_API()}/accounts`, { credentials: 'include', cache: 'no-store' }),
+        fetch(`${APP_API()}/messages`, { credentials: 'include', cache: 'no-store' }),
+      ]);
+      if (!accRes.ok) return false;
+      const { accounts = [] } = await accRes.json();
+      const { messages = [] } = msgRes.ok ? await msgRes.json() : { messages: [] };
+      if (!accounts.length) return false;
+      const data = this.driver.read();
+      data.accounts = accounts.map(a => ({
+        id: a.id,
+        name: a.name,
+        email: a.email,
+        color: a.color || '#3b82f6',
+        signature: `—\n${a.name}`,
+      }));
+      data.messages = messages;
+      this.driver.write(data);
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
