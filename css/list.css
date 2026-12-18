@@ -1,0 +1,206 @@
+/* ==========================================================================
+   Tupã — Lista de conversas
+   ========================================================================== */
+
+tupa-message-list {
+  flex: 0 0 var(--tupa-list-width);
+  width: var(--tupa-list-width);
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--tupa-stage);
+  border-right: 1px solid var(--paje-color-border-subtle);
+}
+
+/* Com a leitura embaixo, a lista ocupa a largura toda. */
+.tupa-app-window[data-pane="bottom"] tupa-message-list {
+  flex: 1 1 auto;
+  width: auto;
+  border-right: none;
+  border-bottom: 1px solid var(--paje-color-border-subtle);
+}
+
+.tupa-app-window[data-pane="off"] tupa-message-list { flex: 1 1 auto; width: auto; }
+
+.tupa-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tupa-list-head {
+  display: flex;
+  align-items: center;
+  gap: var(--paje-space-3);
+  padding: var(--paje-space-3) var(--paje-space-4);
+  border-bottom: 1px solid var(--paje-color-border-subtle);
+}
+
+.tupa-list-title { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.tupa-list-title strong { font-size: var(--paje-font-size-sm); }
+.tupa-list-title span { font-size: 10.5px; color: var(--paje-color-text-muted); }
+
+.tupa-list-items {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+}
+
+.tupa-list-group {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: var(--paje-space-2) var(--paje-space-4);
+  background-color: var(--tupa-stage);
+  font-size: 9.5px;
+  font-weight: var(--paje-font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--paje-color-text-muted);
+  border-bottom: 1px solid var(--paje-color-border-subtle);
+}
+
+.tupa-list-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--paje-space-2);
+  height: 100%;
+  min-height: 220px;
+  text-align: center;
+  color: var(--paje-color-text-muted);
+}
+
+.tupa-list-empty paje-symbol { opacity: 0.22; }
+.tupa-list-empty p { font-size: var(--paje-font-size-sm); }
+.tupa-list-empty span { font-size: var(--tupa-ui-sm); opacity: 0.75; }
+
+/* --------------------------------- linha --------------------------------- */
+
+.tupa-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--paje-space-3);
+  padding: var(--tupa-row-gap) var(--paje-space-4);
+  border-bottom: 1px solid var(--paje-color-border-subtle);
+  cursor: pointer;
+  transition: background-color var(--paje-transition-fast);
+}
+
+.tupa-item:hover { background-color: var(--tupa-hover); }
+
+.tupa-item.is-open {
+  background-color: var(--tupa-tint);
+  box-shadow: inset 3px 0 0 var(--paje-color-primary);
+}
+
+.tupa-item.is-selected { background-color: var(--tupa-hover-strong); }
+
+/* Não lida: barra à esquerda, remetente e assunto em destaque. */
+.tupa-item.is-unread .tupa-item-party,
+.tupa-item.is-unread .tupa-item-subject {
+  color: var(--paje-color-text);
+  font-weight: var(--paje-font-weight-semibold);
+}
+
+.tupa-item.is-unread::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background-color: var(--paje-color-primary);
+}
+
+.tupa-item .tupa-check { margin-top: 9px; }
+
+.tupa-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+
+.tupa-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--paje-space-2);
+}
+
+.tupa-item-party {
+  font-size: var(--tupa-ui);
+  color: var(--paje-color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tupa-item-prefix { opacity: 0.65; margin-right: 3px; }
+
+.tupa-thread-count {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: var(--paje-radius-full);
+  background-color: var(--tupa-hover-strong);
+  font-size: 9.5px;
+  font-weight: var(--paje-font-weight-semibold);
+  color: var(--paje-color-text-muted);
+}
+
+.tupa-item-date {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--paje-color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tupa-item-subject {
+  font-size: var(--tupa-ui);
+  color: var(--paje-color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tupa-important {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  border-radius: var(--paje-radius-sm);
+  background-color: var(--paje-color-danger);
+  color: #FFFFFF;
+  font-size: 9.5px;
+  font-weight: var(--paje-font-weight-bold);
+  vertical-align: middle;
+}
+
+.tupa-item-preview {
+  font-size: var(--tupa-ui-sm);
+  color: var(--paje-color-text-muted);
+  opacity: 0.8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Na densidade compacta a prévia sai de cena. */
+.tupa-app-window[data-density="compact"] .tupa-item-preview { display: none; }
+.tupa-app-window[data-density="compact"] .tupa-avatar { width: 26px; height: 26px; font-size: 9.5px; }
+
+.tupa-item-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+
+.tupa-item-marks {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.tupa-clip { color: var(--paje-color-text-muted); opacity: 0.7; }

@@ -1,8 +1,8 @@
 {
   "nome": "Tribo Mail",
-  "versao": "2.0.0",
+  "versao": "2.1.0",
   "categoria": "Internet",
-  "descricao": "Cliente de e-mail nativo do Tribo OS com espelhamento IMAP/SMTP e armazenamento local SQLite (sem PHP).",
+  "descricao": "Cliente de e-mail nativo do Tribo OS (base TupãMail) com contas IMAP/SMTP e armazenamento local SQLite (sem PHP).",
   "licenca": "BSD-2-Clause",
   "schema": 1,
   "uuid": "2b1492c4-ae9f-5710-b28a-4ad83d871045",
@@ -15,6 +15,6 @@
   "dependencias": [],
   "permissoes": [],
   "mimeTypes": [],
-  "pacote": "pacotes/tribo-os--2b1492c4ae9f5710b28a4ad83d871045-9fbc8b6c0b4922be76b1ef448845eeecff20350a0254aaae7e61b8d8e383b8b8.zip",
-  "sha256": "9fbc8b6c0b4922be76b1ef448845eeecff20350a0254aaae7e61b8d8e383b8b8"
+  "pacote": "pacotes/tribo-os--2b1492c4ae9f5710b28a4ad83d871045-d0c08a67bd7148086daef5bee25abf224697a5473bde96fa01cd908c469c9450.zip",
+  "sha256": "d0c08a67bd7148086daef5bee25abf224697a5473bde96fa01cd908c469c9450"
 }

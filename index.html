@@ -1,188 +1,42 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="pt-BR" data-theme="dark">
+
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Tribo Mail</title>
-  <link rel="stylesheet" href="/paje-ui/css/tokens.css">
-  <link rel="stylesheet" href="mail.css">
+  <meta name="description" content="Gestor de e-mails do Pajé OS: contas, pastas, conversas, painel de leitura e composição.">
+  <link rel="icon" href="./image/logo/logo.png" type="image/png">
+
+  <!-- Design system do Pajé -->
+  <link rel="stylesheet" href="/paje-ui/css/paje.css">
+
+  <!-- Camada visual do Tupã -->
+  <link rel="stylesheet" href="./css/tupa.css">
   <script type="module" src="/paje-ui/js/tribo-framework.js"></script>
 </head>
+
 <body>
-  <div class="mail-app" id="mailApp">
-    <!-- Coluna 1: Navegação e Contas -->
-    <aside class="mail-sidebar" aria-label="Pastas e contas">
-      <div class="mail-brand">
-        <div class="mail-account-switcher">
-          <select id="accountSelect" class="paje-input" aria-label="Conta ativa"></select>
-          <button type="button" id="btnAccounts" class="icon-btn" title="Configurar contas de e-mail" aria-label="Configurar contas">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          </button>
-        </div>
-        <button type="button" id="btnCompose" class="mail-compose-btn">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-          <span>Escrever</span>
-        </button>
-      </div>
 
-      <nav class="mail-folders" id="folderList" aria-label="Pastas"></nav>
+  <div class="tupa-app-window" data-pane="right" data-density="comfortable">
+    <!-- Identidade, busca e ações sobre a mensagem -->
+    <tupa-toolbar></tupa-toolbar>
 
-      <footer class="mail-sidebar-foot">
-        <div class="sync-pill">
-          <span class="sync-dot" id="syncDot"></span>
-          <span id="syncText">Espelho IMAP local (SQLite)</span>
-        </div>
-        <button type="button" id="btnAddAccount" class="mail-link-btn">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          <span>Adicionar conta</span>
-        </button>
-      </footer>
-    </aside>
+    <div class="tupa-body">
+      <!-- Contas, pastas e marcadores (F9) -->
+      <tupa-sidebar></tupa-sidebar>
 
-    <!-- Coluna 2: Lista de Mensagens -->
-    <section class="mail-list-pane" aria-label="Mensagens">
-      <header class="mail-list-head">
-        <div class="mail-search-row">
-          <div class="mail-search-box">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="search" id="searchInput" placeholder="Buscar remetente, assunto ou conteúdo…" autocomplete="off">
-          </div>
-          <button type="button" id="btnSync" class="icon-btn" title="Sincronizar via IMAP" aria-label="Sincronizar">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-          </button>
-        </div>
-        <div class="mail-filters" role="group" aria-label="Filtros">
-          <button type="button" class="filter-chip active" data-filter="all">Todos</button>
-          <button type="button" class="filter-chip" data-filter="unread">Não lidos</button>
-          <button type="button" class="filter-chip" data-filter="starred">Favoritos</button>
-          <button type="button" class="filter-chip" data-filter="attachments">Com anexo</button>
-        </div>
-      </header>
-      <div class="mail-list" id="messageList" role="listbox" aria-label="Lista de e-mails"></div>
-    </section>
+      <div class="tupa-panes">
+        <!-- Conversas da pasta corrente -->
+        <tupa-message-list></tupa-message-list>
 
-    <!-- Coluna 3: Leitura da Mensagem -->
-    <main class="mail-reader" id="readerPane" aria-label="Leitura de e-mail">
-      <div class="mail-empty-state" id="emptyState">
-        <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-        <h2>Selecione uma mensagem</h2>
-        <p>Seus e-mails são espelhados via IMAP em banco SQLite local — sem PHP e sem apagar nada do servidor.</p>
-      </div>
-      <article class="mail-message-view" id="messageView" hidden></article>
-    </main>
-  </div>
-
-  <!-- Modal: Escrever E-mail -->
-  <dialog id="composeDialog" class="mail-dialog" aria-labelledby="composeTitle">
-    <form id="composeForm" class="mail-dialog-form">
-      <header class="mail-dialog-head">
-        <h3 id="composeTitle">Nova mensagem</h3>
-        <button type="button" class="icon-btn" data-close-dialog="composeDialog" aria-label="Fechar">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </header>
-      <div class="mail-dialog-body">
-        <label class="field-row"><span>De</span><select id="composeFrom" class="paje-input"></select></label>
-        <label class="field-row"><span>Para</span><input id="composeTo" type="email" multiple required placeholder="destinatario@dominio.com" class="paje-input"></label>
-        <label class="field-row"><span>Cc</span><input id="composeCc" type="text" placeholder="opcional" class="paje-input"></label>
-        <label class="field-row"><span>Assunto</span><input id="composeSubject" type="text" required placeholder="Assunto da mensagem" class="paje-input"></label>
-        <textarea id="composeBody" rows="10" placeholder="Escreva sua mensagem…" class="mail-textarea"></textarea>
-      </div>
-      <footer class="mail-dialog-foot">
-        <button type="button" id="btnSaveDraft" class="btn-secondary">Salvar rascunho</button>
-        <div class="spacer"></div>
-        <button type="button" class="btn-secondary" data-close-dialog="composeDialog">Cancelar</button>
-        <button type="submit" class="btn-primary">Enviar mensagem</button>
-      </footer>
-    </form>
-  </dialog>
-
-  <!-- Modal: Contas e Configuração IMAP/SMTP -->
-  <dialog id="accountsDialog" class="mail-dialog mail-dialog-wide" aria-labelledby="accountsTitle">
-    <div class="mail-dialog-form">
-      <header class="mail-dialog-head">
-        <div>
-          <h3 id="accountsTitle">Contas de E-mail (IMAP / SMTP)</h3>
-          <small>Armazenamento local em SQLite com espelhamento IMAP — suas credenciais ficam apenas nesta máquina.</small>
-        </div>
-        <button type="button" class="icon-btn" data-close-dialog="accountsDialog" aria-label="Fechar">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      </header>
-
-      <div class="accounts-layout">
-        <div class="accounts-saved">
-          <h4>Contas configuradas</h4>
-          <div id="savedAccountsList" class="saved-accounts-list"></div>
-          <button type="button" id="btnNewAccountForm" class="btn-secondary full-btn">+ Nova conta</button>
-        </div>
-
-        <form id="accountForm" class="account-form">
-          <input type="hidden" id="accId">
-          <div class="provider-presets" role="group" aria-label="Provedor">
-            <button type="button" class="preset-btn active" data-preset="gmail">Gmail</button>
-            <button type="button" class="preset-btn" data-preset="outlook">Hotmail / Outlook</button>
-            <button type="button" class="preset-btn" data-preset="icloud">iCloud</button>
-            <button type="button" class="preset-btn" data-preset="yahoo">Yahoo</button>
-            <button type="button" class="preset-btn" data-preset="custom">Personalizado</button>
-          </div>
-
-          <div class="form-grid-2">
-            <label><span>Nome de exibição</span><input id="accName" type="text" required placeholder="Gleison" class="paje-input"></label>
-            <label><span>Endereço de e-mail</span><input id="accEmail" type="email" required placeholder="voce@gmail.com" class="paje-input"></label>
-          </div>
-
-          <label>
-            <span>Senha ou Senha de Aplicativo</span>
-            <input id="accPassword" type="password" autocomplete="new-password" placeholder="Para Gmail/Hotmail use Senha de App" class="paje-input">
-          </label>
-
-          <fieldset class="server-box">
-            <legend>Recebimento (IMAP — Espelho)</legend>
-            <div class="form-grid-3">
-              <label><span>Host IMAP</span><input id="accImapHost" type="text" required placeholder="imap.gmail.com" class="paje-input"></label>
-              <label><span>Porta</span><input id="accImapPort" type="number" required value="993" class="paje-input"></label>
-              <label><span>Segurança</span>
-                <select id="accImapTls" class="paje-input">
-                  <option value="ssl">SSL/TLS (993)</option>
-                  <option value="starttls">STARTTLS (143)</option>
-                </select>
-              </label>
-            </div>
-          </fieldset>
-
-          <fieldset class="server-box">
-            <legend>Envio (SMTP)</legend>
-            <div class="form-grid-3">
-              <label><span>Host SMTP</span><input id="accSmtpHost" type="text" required placeholder="smtp.gmail.com" class="paje-input"></label>
-              <label><span>Porta</span><input id="accSmtpPort" type="number" required value="587" class="paje-input"></label>
-              <label><span>Segurança</span>
-                <select id="accSmtpTls" class="paje-input">
-                  <option value="starttls">STARTTLS (587)</option>
-                  <option value="ssl">SSL/TLS (465)</option>
-                </select>
-              </label>
-            </div>
-          </fieldset>
-
-          <label class="mirror-check">
-            <input id="accMirrorOnly" type="checkbox" checked>
-            <span><strong>Espelhamento IMAP seguro:</strong> manter todas as mensagens originais no servidor (nunca apagar ao sincronizar).</span>
-          </label>
-
-          <div class="account-form-status" id="accountFormStatus" role="status"></div>
-
-          <footer class="mail-dialog-foot">
-            <button type="button" id="btnTestConn" class="btn-secondary">Testar conexão</button>
-            <div class="spacer"></div>
-            <button type="submit" class="btn-primary">Salvar conta</button>
-          </footer>
-        </form>
+        <!-- Painel de leitura -->
+        <tupa-reader></tupa-reader>
       </div>
     </div>
-  </dialog>
+  </div>
 
-  <div class="mail-toast" id="mailToast" role="status" aria-live="polite"></div>
-  <script type="module" src="mail.js"></script>
+  <script type="module" src="./js/tupa.js"></script>
 </body>
+
 </html>
