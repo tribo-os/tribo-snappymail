@@ -361,8 +361,69 @@ def test_account(payload: AccountPayload):
     return {"ok": True, "inboxCount": total, "detail": f"IMAP e SMTP autenticados com sucesso! ({total} mensagens na Caixa de Entrada)"}
 
 
+def _discover_imap_folders(imap) -> dict[str, str]:
+    """Mapeia pastas padrão (inbox, sent, drafts, spam, trash) via RFC 6154 SPECIAL-USE e nomes comuns."""
+    mapping: dict[str, str] = {"inbox": "INBOX"}
+    typ, boxes = imap.list()
+    if typ != "OK" or not boxes:
+        return mapping
+    fallbacks = {
+        "sent": ("sent", "enviados", "sent mail", "sent items", "e-mails enviados"),
+        "drafts": ("draft", "rascunhos", "drafts"),
+        "spam": ("spam", "junk", "lixo eletrônico", "bulk"),
+        "trash": ("trash", "lixeira", "deleted", "bin", "itens excluídos"),
+    }
+    special_map = {
+        "\\sent": "sent",
+        "\\drafts": "drafts",
+        "\\junk": "spam",
+        "\\trash": "trash",
+    }
+    parsed_boxes: list[tuple[str, str]] = []
+    for raw in boxes:
+        if not isinstance(raw, bytes):
+            continue
+        line = raw.decode("utf-8", errors="replace")
+        # Format: (\HasNoChildren \Sent) "/" "[Gmail]/Sent Mail"
+        if ")" not in line:
+            continue
+        flags_part, rest = line.split(")", 1)
+        flags_lower = flags_part.lower()
+        rest = rest.strip()
+        # Extract mailbox name after delimiter
+        parts = rest.split(" ", 1)
+        if len(parts) < 2:
+            continue
+        mbox = parts[1].strip()
+        if mbox.startswith('"') and mbox.endswith('"'):
+            mbox = mbox[1:-1]
+        if "\\noselect" in flags_lower:
+            continue
+        parsed_boxes.append((flags_lower, mbox))
+        for flag, key in special_map.items():
+            if flag in flags_lower and key not in mapping:
+                mapping[key] = mbox
+    for key, names in fallbacks.items():
+        if key in mapping:
+            continue
+        for _, mbox in parsed_boxes:
+            low = mbox.lower().split("/")[-1]
+            if any(n in low for n in names):
+                mapping[key] = mbox
+                break
+    return mapping
+
+
+def _quote_mbox(mbox: str) -> str:
+    escaped = mbox.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 @router.post("/accounts/{account_id}/sync")
-def sync_account(account_id: str, limit: int = 25):
+def sync_account(account_id: str, folder: str = "inbox", limit: int = 20):
+    folder_key = folder.strip().lower()
+    if folder_key not in ("inbox", "sent", "drafts", "spam", "trash"):
+        folder_key = "inbox"
     conn = _db()
     try:
         acc = conn.execute("SELECT * FROM accounts WHERE id = ?", (account_id,)).fetchone()
@@ -375,16 +436,20 @@ def sync_account(account_id: str, limit: int = 25):
         synced = 0
         imap = _connect_imap(acc["imap_host"], int(acc["imap_port"]), acc["imap_tls"], acc["email"], pwd)
         try:
-            typ, _ = imap.select("INBOX", readonly=True)
+            folders = _discover_imap_folders(imap)
+            remote_box = folders.get(folder_key)
+            if not remote_box:
+                return {"ok": True, "folder": folder_key, "synced": 0, "skipped": True}
+            typ, _ = imap.select(_quote_mbox(remote_box), readonly=True)
             if typ != "OK":
-                raise RuntimeError("Não foi possível selecionar INBOX.")
+                return {"ok": True, "folder": folder_key, "synced": 0, "skipped": True}
             typ, data = imap.uid("search", None, "ALL")
             uids = (data[0].split() if typ == "OK" and data and data[0] else [])
-            for raw_uid in reversed(uids[-min(max(limit, 1), 50):]):
+            for raw_uid in reversed(uids[-min(max(limit, 1), 40):]):
                 uid = raw_uid.decode("ascii", errors="ignore")
                 exists = conn.execute(
-                    "SELECT 1 FROM messages WHERE account_id=? AND folder='inbox' AND uid=?",
-                    (account_id, uid),
+                    "SELECT 1 FROM messages WHERE account_id=? AND folder=? AND uid=?",
+                    (account_id, folder_key, uid),
                 ).fetchone()
                 if exists:
                     continue
@@ -405,16 +470,16 @@ def sync_account(account_id: str, limit: int = 25):
                     iso_date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 body, attachments = _extract_body_and_attachments(parsed)
                 preview = " ".join(body.split())[:140]
-                msg_id = f"imap-{account_id}-{uid}"
-                is_read = 1 if "\\Seen" in flags else 0
+                msg_id = f"imap-{account_id}-{folder_key}-{uid}"
+                is_read = 1 if ("\\Seen" in flags or folder_key in ("sent", "drafts")) else 0
                 is_starred = 1 if "\\Flagged" in flags else 0
                 to_list = [{"name": _decode_header(n) or e, "email": e} for n, e in email.utils.getaddresses([parsed.get("To", "")]) if e]
                 conn.execute("""
                     INSERT OR IGNORE INTO messages
                     (id, account_id, folder, uid, thread_id, from_name, from_email, to_json, cc_json, subject, date, preview, body, read, starred, labels_json, attachments_json)
-                    VALUES (?, ?, 'inbox', ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, '[]', ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, '[]', ?)
                 """, (
-                    msg_id, account_id, uid, msg_id, from_name, from_email,
+                    msg_id, account_id, folder_key, uid, msg_id, from_name, from_email,
                     json.dumps(to_list), subject, iso_date, preview, body[:65000],
                     is_read, is_starred, json.dumps(attachments),
                 ))
@@ -428,11 +493,11 @@ def sync_account(account_id: str, limit: int = 25):
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         conn.execute("UPDATE accounts SET last_sync = ? WHERE id = ?", (now, account_id))
         conn.commit()
-        return {"ok": True, "synced": synced, "lastSync": now}
+        return {"ok": True, "folder": folder_key, "remoteBox": remote_box, "synced": synced, "lastSync": now}
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(500, f"Erro ao sincronizar IMAP: {exc}")
+        raise HTTPException(500, f"Erro ao sincronizar IMAP ({folder_key}): {exc}")
     finally:
         conn.close()
 

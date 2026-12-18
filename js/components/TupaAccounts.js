@@ -267,16 +267,31 @@ export class TupaAccounts {
     $('tupa-acc-sync').onclick = async () => {
       const id = $('tupa-acc-id').value;
       if (!id) return;
-      $('tupa-acc-status').textContent = 'Espelhando mensagens via IMAP…';
+      const syncBtn = $('tupa-acc-sync');
+      syncBtn.disabled = true;
+      const plan = [
+        ['inbox', 'Caixa de Entrada', 25],
+        ['sent', 'Enviados', 15],
+        ['drafts', 'Rascunhos', 15],
+        ['spam', 'Spam', 15],
+        ['trash', 'Lixeira', 15],
+      ];
+      let totalSynced = 0;
       try {
-        const res = await apiJson(`/accounts/${encodeURIComponent(id)}/sync`, { method: 'POST' });
+        for (const [folder, label, limit] of plan) {
+          $('tupa-acc-status').textContent = `Espelhando ${label} via IMAP…`;
+          const res = await apiJson(`/accounts/${encodeURIComponent(id)}/sync?folder=${folder}&limit=${limit}`, { method: 'POST' });
+          totalSynced += Number(res.synced || 0);
+        }
         await mailStore.refreshFromBackend();
         globalEventBus.emit('tupa:mail-changed');
-        $('tupa-acc-status').textContent = `Sincronizado! ${res.synced} novas mensagens espelhadas.`;
-        PajeToast.show({ type: 'success', title: 'IMAP sincronizado', message: `${res.synced} novas mensagens.` });
+        $('tupa-acc-status').textContent = `Sincronização completa (Entrada, Enviados, Rascunhos, Spam e Lixeira)! ${totalSynced} novas mensagens espelhadas.`;
+        PajeToast.show({ type: 'success', title: 'IMAP sincronizado', message: `${totalSynced} novas mensagens em todas as pastas.` });
       } catch (e) {
         $('tupa-acc-status').textContent = 'Erro ao sincronizar: ' + e.message;
         PajeToast.show({ type: 'error', title: 'Erro IMAP', message: e.message });
+      } finally {
+        syncBtn.disabled = false;
       }
     };
 
